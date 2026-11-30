@@ -1,4 +1,5 @@
 """Engine.io / socket.io framing, binary attachments, order frame, asset rows, deal results, handshake."""
+import asyncio
 import json
 
 import pytest
@@ -91,3 +92,37 @@ def test_handshake_against_fake_server(guard):
     assert balance == pytest.approx(949.69)
     assert payout == 85
     assert server.urls[0].startswith("wss://demo-api-eu.po.market/")
+
+
+def test_keepalive_ps_sent_while_connected(guard):
+    # PO drops quiet sockets on a 3-minute schedule; the browser sends 42["ps"] about every 20 s.
+    async def go():
+        server = FakePOServer()
+        c = await connected(server, guard)
+        t = [1000.0]
+        c.clock_fn = lambda: t[0]
+        task = asyncio.create_task(c.run())
+        await c._wait(lambda: '42["ps"]' in server.sockets[0].sent, 3.0)
+        first = server.sockets[0].sent.count('42["ps"]')
+        await asyncio.sleep(1.2)                      # less than keepalive_s of fake time: no new ps
+        same = server.sockets[0].sent.count('42["ps"]')
+        t[0] += 21.0
+        await c._wait(lambda: server.sockets[0].sent.count('42["ps"]') > same, 3.0)
+        later = server.sockets[0].sent.count('42["ps"]')
+        task.cancel()
+        return first, same, later
+    first, same, later = run(go())
+    assert first == 1 and same == 1 and later == 2
+
+
+def test_server_disconnect_reason_is_logged(guard, caplog):
+    async def go():
+        server = FakePOServer()
+        c = await connected(server, guard)
+        server.sockets[0].push("41")
+        await c._wait(lambda: not c.connected, 2.0)
+        return c.connected
+    with caplog.at_level("WARNING"):
+        still = run(go())
+    assert not still
+    assert any("server sent disconnect (41)" in r.getMessage() for r in caplog.records)
