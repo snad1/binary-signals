@@ -93,8 +93,30 @@ def test_balance_must_cover_next_stake(settings, guard):
 def test_low_payout_refused_before_any_order(settings, guard):
     server = FakePOServer(payout=55)
     _, _, lad, orders = run(_run_one(settings, guard, server))
-    assert lad["status"] == "aborted" and "payout" in lad["note"]
+    assert lad["status"] == "low_payout" and "payout" in lad["note"]
     assert orders == [] and server.orders == []
+
+
+def test_entry_needs_80pct_payout_by_default(settings, guard):
+    server = FakePOServer(payout=78)
+    _, _, lad, _ = run(_run_one(settings, guard, server))
+    assert lad["status"] == "low_payout" and "80% entry minimum" in lad["note"]
+    assert server.orders == []
+
+
+def test_ladder_cost_cap_skips_80pct(settings, guard):
+    # At 80% a full 8-level ladder costs 524.68, over the default 500 cap.
+    server = FakePOServer(payout=80)
+    _, _, lad, _ = run(_run_one(settings, guard, server))
+    assert lad["status"] == "too_costly" and "524.68" in lad["note"]
+    assert server.orders == []
+
+
+def test_limits_are_settings(settings, guard):
+    settings.apply({"min_entry_payout_pct": 75, "max_ladder_cost": 900})
+    server = FakePOServer(payout=78, results=["win"])
+    _, _, lad, _ = run(_run_one(settings, guard, server))
+    assert lad["status"] == "won" and len(server.orders) == 1
 
 
 def test_closed_asset_not_traded(settings, guard):

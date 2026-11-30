@@ -16,8 +16,13 @@ Demo only, enforced in code (see "Demo lock").
   credited to both chats in the per-channel stats (status `shared`).
 - Ladder: $1 base stake, 300 s expiry, Martingale up to level 7 (8 orders). Stake at level k recovers all
   earlier losses at the live payout of the asset: at 85% the ladder is
-  1, 2.18, 4.74, 10.31, 22.44, 48.84, 106.30, 231.35 (full loss $427.16). Payout unknown or under 60%:
-  no order. A win ends the ladder; a tie repeats the same level once (a second tie ends it as `aborted`).
+  1, 2.18, 4.74, 10.31, 22.44, 48.84, 106.30, 231.35 (full loss $427.16). The payout is re-read before every
+  level, so the stakes follow it (92%: full loss $330; 80%: $525; 70%: $846).
+  A win ends the ladder; a tie repeats the same level once (a second tie ends it as `aborted`).
+- Entry limits (Snad, 2026-11-30), both settings: a new ladder starts only if the asset pays at least
+  `min_entry_payout_pct` (default 80%, else `low_payout`) and a full loss at that payout would cost at most
+  `max_ladder_cost` (default $500, else `too_costly`; with the defaults this means about 82% or more).
+  Levels already running continue down to a 60% payout floor so a dip does not abandon the losses.
 - Exposure cap: a new ladder is refused (`capped`) when the open stake across running ladders plus the
   new $1 would exceed $500 (`exposure_cap`). Before every order the last demo balance must cover the stake.
 
@@ -73,7 +78,7 @@ past ones become `missed_restart`.
   Wilson CI, `mapping.py`, `signals.py` (recorder, read-only), `store.py` (own DB), `report.py`.
 - `data/po_demo.db`: `signals_seen`, `ladders` (signal, channel, asset, direction, channel vs aligned entry,
   status, final level, P&L), `orders` (level, attempt, stake, payout, open/close times, result, P&L, deal id).
-- `config.example.json` -> `/opt/po-demo/config.json` (optional): `channels`, `exposure_cap`, `signals_db`.
+- `config.example.json` -> `/opt/po-demo/config.json` (optional): `channels`, `exposure_cap`, `min_entry_payout_pct`, `max_ladder_cost`, `signals_db`.
   Env overrides: `PO_DEMO_ROOT`, `PO_DEMO_CONFIG`, `PO_DEMO_SIGNALS_DB`, `PO_DEMO_EXPOSURE_CAP`.
 - `report.py`: per channel and overall: ladders, wins at each level, full losses, first-entry (L0) win rate
   with 95% Wilson CI vs break-even at the observed payout, net P&L, max drawdown, peak money at risk,

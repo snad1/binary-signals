@@ -42,6 +42,11 @@ def ladder(base, payout_pct, levels=MAX_LEVEL, min_pct=60.0):
     return out
 
 
+def ladder_cost(base, payout_pct, levels=MAX_LEVEL, min_pct=60.0):
+    """What losing every level of a ladder at this payout would cost (sum of the rounded stakes)."""
+    return round(sum(ladder(base, payout_pct, levels, min_pct)), 2)
+
+
 def next_boundary(t, step=300, min_lead=1.0):
     """Next step-aligned UTC time strictly after t, with at least min_lead seconds left to send the order.
 
