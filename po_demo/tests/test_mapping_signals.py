@@ -7,7 +7,7 @@ from po_demo import mapping
 from po_demo.config import DEFAULT_CHANNELS, Settings, bare_id, normalize_channels
 from po_demo.signals import SignalSource
 
-LIVE = {"EURUSD_otc": {}, "EURUSD": {}, "USDPKR_otc": {}, "YERUSD_otc": {}, "Facebook_OTC": {}}
+LIVE = {"EURUSD_otc": {}, "EURUSD": {}, "USDPKR_otc": {}, "YERUSD_otc": {}, "Facebook_OTC": {}, "UKBrent_otc": {}, "#AAPL_otc": {}}
 
 
 @pytest.mark.parametrize("asset,source,want", [
@@ -20,6 +20,10 @@ LIVE = {"EURUSD_otc": {}, "EURUSD": {}, "USDPKR_otc": {}, "YERUSD_otc": {}, "Fac
     ("USDPKR", "unsupported", None),     # no real-market USDPKR on PO
     ("GBPNZD", "otc", None),             # not in the live list
     ("GOLD", "otc", None),
+    ("UKBRENT", "otc", "UKBrent_otc"),      # PocketSignals 2026-11-30, missed before (pairs only)
+    ("UKBRENT_OTC", "otc", "UKBrent_otc"),
+    ("#AAPL", "otc", "#AAPL_otc"),
+    ("FACEBOOK", "otc", "Facebook_OTC"),
     ("", "otc", None),
     (None, "otc", None),
 ])
