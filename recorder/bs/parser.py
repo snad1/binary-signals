@@ -338,7 +338,8 @@ def _next_5min(t, min_lead_s=1):
 
 
 RE_PO_SIGNAL = re.compile(r"SIGNAL\s*(⬆|⬇|↑|↓)")
-RE_PO_ASSET = re.compile(r"ASSET\s*:\s*([A-Z0-9#.]+?)(_OTC)?\s*$", re.M)
+# Asset names may hold '-', '/', '.', '#' or spaces ('TON-USD_otc', '#AAPL_otc', 'UKBrent_otc').
+RE_PO_ASSET = re.compile(r"ASSET\s*:\s*([A-Z0-9#./ \-]+?)(_OTC)?\s*$", re.M)
 RE_PO_PAYOUT = re.compile(r"PAYOUT\s*:\s*(\d{1,3})\s*%")
 RE_PO_ACC = re.compile(r"ACCURACY\s*:\s*(\d{1,3})\s*%")
 RE_PO_EXP = re.compile(r"EXPIRATION\s*:\s*([MS])(\d{1,3})")
