@@ -72,3 +72,11 @@ def test_other_channels_unaffected_by_po_format():
     # A PocketSignals-style card posted in another channel is NOT read with the bot rule.
     r = parse_message(CARD_OTC, T(9, 16), parser_cfg(CFG, "1940077808"))
     assert not any("entry_aligned_5min" in s["flags"] for s in r["signals"])
+
+
+def test_hyphenated_and_symbol_assets():
+    # 2026-11-30 13:23 'Asset: TON-USD_otc' was dropped as chatter because '-' was not allowed.
+    s = P("SIGNAL ⬇\n\nAsset: TON-USD_otc\nPayout: 92%\nAccuracy: 88%\nExpiration: M5", T(13, 23, 25))["signals"][0]
+    assert s["asset"] == "TON-USD" and s["otc"] and s["direction"] == "PUT" and s["entry_utc"] == T(13, 25)
+    s = P("SIGNAL ⬆\n\nAsset: #AAPL_otc\nPayout: 90%\nAccuracy: 80%\nExpiration: M5", T(13, 0, 5))["signals"][0]
+    assert s["asset"] == "#AAPL" and s["otc"] and s["direction"] == "CALL"

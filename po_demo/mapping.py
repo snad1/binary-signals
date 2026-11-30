@@ -29,11 +29,18 @@ def po_code(asset, source):
     return a + "_otc" if source == "otc" else a
 
 
+def _norm(code):
+    """Compare codes without case or separators: 'TON-USD_otc', 'tonusd_OTC' and 'TONUSD_otc' are one asset."""
+    return re.sub(r"[^A-Z0-9#]", "", str(code).upper())
+
+
 def map_signal(asset, source, available=None):
-    """PO code present in available (case-insensitive), else None (counted as no_equivalent)."""
+    """PO code present in available (ignoring case and separators), else None (counted as no_equivalent)."""
     code = po_code(asset, source)
     if code is None:
         return None
     avail = available if available else KNOWN
-    lower = {str(k).lower(): k for k in avail}
-    return lower.get(code.lower())
+    by_norm = {}
+    for k in avail:
+        by_norm.setdefault(_norm(k), k)
+    return by_norm.get(_norm(code))
