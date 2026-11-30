@@ -1,8 +1,8 @@
 """Pocket Option DEMO bot: recorder signals -> 5-minute Martingale ladders on the demo account.
 
-Timing (Snad's rule): a ladder's first order goes on the next 5-minute UTC boundary strictly after
-the bot sees the signal, and each later level on the next boundary after the previous order settles.
-The channel's own entry time and mg_entries are only recorded for stats.
+Timing (Snad's rules): a source without an entry time (PocketSignals) starts on the next 5-minute UTC
+boundary after the bot sees it; a source with an entry time starts at that time, and a call posted at or
+after its own entry time is skipped as late. Each later level goes in as soon as the previous result is in.
 
     python -m po_demo.bot run      # the service
     python -m po_demo.bot check    # offline preflight: HALT file, demo endpoint, secret frame
@@ -85,6 +85,19 @@ class Bot:
         log.info("ladder %s %s pnl %+.2f %s", lid, status, pnl, kw.get("note", ""))
 
     # ---------- signals ----------
+    def _entry_time(self, sig, now):
+        """First-order time, or None for a late call.
+
+        Sources without an entry time (PocketSignals): the next 5-minute mark after the bot sees it.
+        Sources with one: their stated time, but only if it is still ahead with at least min_lead_s to send;
+        a call posted at or after its own entry time (often together with its result) is late and skipped.
+        """
+        if sig.timeless or not sig.entry_utc:
+            return mg.next_boundary(now, self.cfg.boundary_s, self.cfg.min_lead_s)
+        if sig.entry_utc - now >= self.cfg.min_lead_s:
+            return sig.entry_utc
+        return None
+
     def handle_signal(self, sig):
         """Classify one recorder signal and schedule a ladder for it. Returns the status recorded."""
         if not self.src.allowed(sig):
@@ -99,9 +112,11 @@ class Bot:
             if po is None:
                 status = "no_equivalent"
             else:
-                aligned = mg.next_boundary(now, self.cfg.boundary_s, self.cfg.min_lead_s)
-                lid = self.s.find_ladder(po, sig.direction, sig.entry_utc)
-                if lid is not None:
+                aligned = self._entry_time(sig, now)
+                lid = None if aligned is None else self.s.find_ladder(po, sig.direction, sig.entry_utc, aligned)
+                if aligned is None:
+                    status = "late"   # Snad: a call posted at or after its own entry time is not traded
+                elif lid is not None:
                     status = "shared"   # same trade from another channel: traded once, credited to both
                 else:
                     lid = self.s.new_ladder(signal_id=sig.id, chat_id=sig.chat_id, channel=channel, asset=po,

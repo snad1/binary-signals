@@ -27,13 +27,14 @@ Demo only, enforced in code (see "Demo lock").
   new $1 would exceed $500 (`exposure_cap`). Before every order the last demo balance must cover the stake.
 
 ## Timing rule (Snad)
-Each ladder's first order goes on the **next 5-minute UTC boundary strictly after the moment the bot sees
-the signal**, never on the minute it arrives: seen 09:16 or 09:19 -> 09:20; seen exactly 09:10:00 -> 09:15;
-seen 09:14:59.9 -> 09:20 (less than 1 s left to send). Each later level (or tie repeat) goes in straight away
-once the previous result is known (Snad's choice, 2026-11-30): L0 09:20:00, L1 about 09:25:01, L2 about
-09:30:02, so later levels drift about a second per level off the marks. The channel's own entry time and
-`mg_entries` are not used for timing; the channel time and the
-aligned time are both stored per ladder and the report shows the median difference.
+- Sources with no entry time (PocketSignals, recorder flag `entry_aligned_5min`): the first order goes on the
+  **next 5-minute UTC boundary strictly after the bot sees the signal**: seen 09:16 or 09:19 -> 09:20; seen
+  exactly 09:10:00 -> 09:15; seen 09:14:59.9 -> 09:20 (less than 1 s left to send).
+- Sources that state an entry time: the first order goes at **that time** if it is still ahead (at least 1 s);
+  a call posted at or after its own entry time (Evelyn often posts calls late, with the result) is skipped as
+  `late` (Snad, 2026-11-30).
+- Each later level (or tie repeat) goes in straight away once the previous result is known: L0 09:20:00,
+  L1 about 09:25:01, L2 about 09:30:02. `mg_entries` are stored, not used.
 One helper does this: `mg.next_boundary(t)`.
 
 ## Demo lock (`guard.py`, no config switch)

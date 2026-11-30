@@ -28,7 +28,7 @@ def test_win_at_level_0_on_next_boundary(settings, guard):
     assert lad["status"] == "won" and lad["final_level"] == 0
     assert lad["pnl"] == pytest.approx(0.85)
     assert lad["aligned_entry_utc"] == T0 + 300          # seen at T0+60 -> next 5-minute mark
-    assert lad["channel_entry_utc"] == T0 + 600          # channel time recorded, not used
+    assert lad["channel_entry_utc"] == T0 + 300          # stated time, still ahead: used as entry
     assert [o["open_utc"] for o in orders] == [T0 + 300]
     sent = server.orders[0]
     assert sent["isDemo"] == 1 and sent["asset"] == "EURUSD_otc" and sent["action"] == "call"
@@ -127,14 +127,14 @@ def test_closed_asset_not_traded(settings, guard):
     assert orders == [] and server.orders == []
 
 
-def test_signal_classification_without_late_skip(settings, guard):
+def test_signal_classification_with_late_skip(settings, guard):
     async def go():
         server = FakePOServer()
         bot = await make_bot(settings, server, guard, clock=FakeClock(T0 + 60))
         st = [
             bot.handle_signal(make_signal(1, asset="GBPNZD")),                      # no PO code
-            bot.handle_signal(make_signal(2, entry=int(T0 - 7200))),                # 2 h after channel time
-            bot.handle_signal(make_signal(3, chat="3180705668", entry=int(T0 - 7200))),  # repost elsewhere
+            bot.handle_signal(make_signal(2, entry=int(T0 - 7200))),                # posted 2 h after its time: late
+            bot.handle_signal(make_signal(3, chat="3180705668")),                   # same trade elsewhere, on time
             bot.handle_signal(make_signal(4, chat="999")),                         # not a configured chat
             bot.handle_signal(make_signal(5, chat="1385109737", asset="USDPKR", direction="PUT")),
             bot.handle_signal(make_signal(6, direction="SIDEWAYS")),
@@ -144,11 +144,11 @@ def test_signal_classification_without_late_skip(settings, guard):
             t.cancel()
         return bot, st, n_tasks, server
     bot, st, n_tasks, server = run(go())
-    assert st == ["no_equivalent", "scheduled", "shared", "other_channel", "scheduled", "unparsed"]
+    assert st == ["no_equivalent", "late", "scheduled", "other_channel", "scheduled", "unparsed"]
     assert n_tasks == 2
     s2, s3, s5 = bot.s.signal(2), bot.s.signal(3), bot.s.signal(5)
-    assert s2["ladder_id"] == s3["ladder_id"]
-    assert s2["aligned_entry_utc"] == T0 + 300 and s2["channel_entry_utc"] == T0 - 7200
+    assert s2["ladder_id"] is None and s3["ladder_id"] is not None
+    assert s2["aligned_entry_utc"] is None and s2["channel_entry_utc"] == T0 - 7200 and s2["status"] == "late"
     assert s5["channel"] == "PocketSignals" and s5["po_asset"] == "USDPKR_otc"
     assert bot.s.signal(4) is None
     assert server.orders == []
@@ -184,3 +184,43 @@ def test_real_account_deal_mid_ladder_halts(settings, guard):
     lad = bot.s.ladder(bot.s.signal(1)["ladder_id"])
     assert lad["status"] == "aborted" and lad["note"] == "demo guard halt"
     assert len(server.orders) == 1
+
+
+def test_same_pair_from_two_sources_at_different_stated_times_is_one_ladder(settings, guard):
+    # 2026-11-30 USDTHB_otc PUT: PocketSignals (aligned 11:45) and Evelyn TYL (stated 11:30, posted late)
+    # opened two ladders on the same pair at the same time. While one runs, the same pair and direction
+    # from another source (here stated for later) joins it instead of opening a second ladder.
+    async def go():
+        server = FakePOServer()
+        bot = await make_bot(settings, server, guard, clock=FakeClock(T0 + 60))
+        a = bot.handle_signal(make_signal(1, chat="1385109737", asset="EURUSD", direction="PUT", entry=int(T0 + 300), flags=["entry_aligned_5min"]))
+        b = bot.handle_signal(make_signal(2, chat="3669697680", asset="EURUSD", direction="PUT", entry=int(T0 + 900)))
+        c = bot.handle_signal(make_signal(3, chat="3669697680", asset="EURUSD", direction="CALL", entry=int(T0 + 900)))
+        n = len(bot.tasks)
+        for t in list(bot.tasks):
+            t.cancel()
+        return bot, (a, b, c), n
+    bot, st, n = run(go())
+    assert st == ("scheduled", "shared", "scheduled")   # opposite direction is a different trade
+    assert bot.s.signal(1)["ladder_id"] == bot.s.signal(2)["ladder_id"]
+    assert n == 2
+
+
+def test_late_call_skipped_and_timeless_source_uses_next_mark(settings, guard):
+    # Snad: a call posted at or after its own entry time (Evelyn AUD/USD 08:30 posted 08:38) is not traded;
+    # PocketSignals gives no time, so it still starts on the next 5-minute mark after it is seen.
+    async def go():
+        server = FakePOServer()
+        bot = await make_bot(settings, server, guard, clock=FakeClock(T0 + 60))
+        late = bot.handle_signal(make_signal(1, asset="EURUSD", entry=int(T0)))
+        just = bot.handle_signal(make_signal(2, asset="EURUSD", direction="PUT", entry=int(T0 + 60)))
+        po = bot.handle_signal(make_signal(3, chat="1385109737", asset="EURUSD", entry=int(T0 + 300),
+                                           flags=["entry_aligned_5min"]))
+        later = bot.handle_signal(make_signal(4, asset="USDPKR", entry=int(T0 + 900)))
+        for t in list(bot.tasks):
+            t.cancel()
+        return bot, (late, just, po, later)
+    bot, st = run(go())
+    assert st == ("late", "late", "scheduled", "scheduled")
+    assert bot.s.ladder(bot.s.signal(3)["ladder_id"])["aligned_entry_utc"] == T0 + 300
+    assert bot.s.ladder(bot.s.signal(4)["ladder_id"])["aligned_entry_utc"] == T0 + 900   # stated time kept

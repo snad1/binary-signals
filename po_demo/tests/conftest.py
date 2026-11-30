@@ -165,10 +165,10 @@ class FakeSource:
         return {}
 
 
-def make_signal(sid=1, chat="3669697680", asset="EURUSD", source="otc", direction="CALL", entry=None):
-    entry = int(T0 + 600) if entry is None else entry
+def make_signal(sid=1, chat="3669697680", asset="EURUSD", source="otc", direction="CALL", entry=None, flags=None):
+    entry = int(T0 + 300) if entry is None else entry
     return Signal(sid, chat, asset[:3] + "/" + asset[3:], asset, source, direction, 300, entry,
-                  [entry + 300, entry + 600, entry + 900])
+                  [entry + 300, entry + 600, entry + 900], list(flags or []))
 
 
 @pytest.fixture
