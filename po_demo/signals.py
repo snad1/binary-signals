@@ -18,6 +18,12 @@ class Signal:
     expiry_s: int
     entry_utc: int
     mg_entries: list = field(default_factory=list)
+    flags: list = field(default_factory=list)
+
+    @property
+    def timeless(self):
+        """Source gave no entry time (PocketSignals): the recorder set entry_utc to the next 5-minute mark."""
+        return "entry_aligned_5min" in self.flags
 
 
 def _mg(text):
@@ -26,6 +32,14 @@ def _mg(text):
     except ValueError:
         return []
     return [int(x) for x in v if isinstance(x, (int, float))] if isinstance(v, list) else []
+
+
+def _flags(text):
+    try:
+        v = json.loads(text or "[]")
+    except ValueError:
+        return []
+    return [str(x) for x in v] if isinstance(v, list) else []
 
 
 class SignalSource:
@@ -51,13 +65,13 @@ class SignalSource:
         con = self._connect()
         try:
             rows = con.execute(
-                "SELECT id, chat_id, asset_raw, asset, source, direction, expiry_s, entry_utc, mg_entries "
+                "SELECT id, chat_id, asset_raw, asset, source, direction, expiry_s, entry_utc, mg_entries, flags "
                 "FROM signals WHERE id>? ORDER BY id LIMIT ?", (last_id, limit)).fetchall()
         finally:
             con.close()
         out = []
         for r in rows:
-            out.append(Signal(r[0], str(r[1]), r[2], r[3], r[4], r[5], r[6], r[7], _mg(r[8])))
+            out.append(Signal(r[0], str(r[1]), r[2], r[3], r[4], r[5], r[6], r[7], _mg(r[8]), _flags(r[9])))
         return out
 
     def allowed(self, sig):
