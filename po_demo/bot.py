@@ -100,7 +100,7 @@ class Bot:
                 status = "no_equivalent"
             else:
                 aligned = mg.next_boundary(now, self.cfg.boundary_s, self.cfg.min_lead_s)
-                lid = self.s.find_ladder(po, sig.direction, sig.entry_utc)
+                lid = self.s.find_ladder(po, sig.direction, sig.entry_utc, aligned)
                 if lid is not None:
                     status = "shared"   # same trade from another channel: traded once, credited to both
                 else:

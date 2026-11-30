@@ -74,10 +74,13 @@ class Store:
     def ladders(self, status):
         return self.db.execute("SELECT * FROM ladders WHERE status=? ORDER BY id", (status,)).fetchall()
 
-    def find_ladder(self, asset, direction, channel_entry_utc):
-        """Same trade already taken (e.g. a repost in another channel)."""
-        r = self.db.execute("SELECT id FROM ladders WHERE asset=? AND direction=? AND channel_entry_utc=? "
-                            "ORDER BY id LIMIT 1", (asset, direction, channel_entry_utc)).fetchone()
+    def find_ladder(self, asset, direction, channel_entry_utc, aligned_entry_utc=None):
+        """Same trade already taken: same PO asset and direction, and either the same channel time (a repost),
+        the same aligned entry, or a ladder on it still scheduled/running. Two channels posting one pair at
+        different stated times (e.g. a late repost) must not open two ladders side by side."""
+        r = self.db.execute("SELECT id FROM ladders WHERE asset=? AND direction=? AND (channel_entry_utc=? "
+                            "OR aligned_entry_utc=? OR status IN ('scheduled', 'running')) ORDER BY id LIMIT 1",
+                            (asset, direction, channel_entry_utc, aligned_entry_utc)).fetchone()
         return r[0] if r else None
 
     # orders

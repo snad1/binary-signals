@@ -184,3 +184,22 @@ def test_real_account_deal_mid_ladder_halts(settings, guard):
     lad = bot.s.ladder(bot.s.signal(1)["ladder_id"])
     assert lad["status"] == "aborted" and lad["note"] == "demo guard halt"
     assert len(server.orders) == 1
+
+
+def test_same_pair_from_two_sources_at_different_stated_times_is_one_ladder(settings, guard):
+    # 2026-11-30 USDTHB_otc PUT: PocketSignals (aligned 11:45) and Evelyn TYL (stated 11:30, posted late)
+    # opened two ladders on the same pair at the same time. It must be one ladder credited to both.
+    async def go():
+        server = FakePOServer()
+        bot = await make_bot(settings, server, guard, clock=FakeClock(T0 + 60))
+        a = bot.handle_signal(make_signal(1, chat="1385109737", asset="EURUSD", direction="PUT", entry=int(T0 + 300)))
+        b = bot.handle_signal(make_signal(2, chat="3669697680", asset="EURUSD", direction="PUT", entry=int(T0 - 600)))
+        c = bot.handle_signal(make_signal(3, chat="3669697680", asset="EURUSD", direction="CALL", entry=int(T0 - 600)))
+        n = len(bot.tasks)
+        for t in list(bot.tasks):
+            t.cancel()
+        return bot, (a, b, c), n
+    bot, st, n = run(go())
+    assert st == ("scheduled", "shared", "scheduled")   # opposite direction is a different trade
+    assert bot.s.signal(1)["ladder_id"] == bot.s.signal(2)["ladder_id"]
+    assert n == 2
