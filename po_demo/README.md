@@ -1,0 +1,100 @@
+# po_demo: Pocket Option DEMO signal-mirror bot
+
+Trades the recorder's channel signals on Snad's Pocket Option **demo** account to measure, with
+broker-settled demo trades, whether a 5-minute Martingale on those signals makes or loses money.
+Demo only, enforced in code (see "Demo lock").
+
+## What it does
+- Polls the recorder DB `/opt/binary-signals/data/signals.db` read-only (`file:...?mode=ro` URI) every 5 s
+  for new signals from the configured chats (default, all five):
+  Evelyn TYL Private (-1003669697680), Magic Trader (-1001940077808), Evelyn Smart Trades (-1003180705668),
+  Lorenzo Free (-1002074799242) and PocketSignals (1385109737, Pocket Option's signal bot, a user id).
+  The first start only sets a watermark at the newest signal; history is never traded.
+- Maps recorder assets to Pocket Option codes: `source='otc'` -> `EURUSD_otc`, otherwise `EURUSD`. A code
+  only counts if it is in the live `updateAssets` list; else the signal is `no_equivalent`.
+- The same trade posted by two chats (same code, direction and channel entry time) is traded once and
+  credited to both chats in the per-channel stats (status `shared`).
+- Ladder: $1 base stake, 300 s expiry, Martingale up to level 7 (8 orders). Stake at level k recovers all
+  earlier losses at the live payout of the asset: at 85% the ladder is
+  1, 2.18, 4.74, 10.31, 22.44, 48.84, 106.30, 231.35 (full loss $427.16). Payout unknown or under 60%:
+  no order. A win ends the ladder; a tie repeats the same level once (a second tie ends it as `aborted`).
+- Exposure cap: a new ladder is refused (`capped`) when the open stake across running ladders plus the
+  new $1 would exceed $500 (`exposure_cap`). Before every order the last demo balance must cover the stake.
+
+## Timing rule (Snad)
+Each ladder's first order goes on the **next 5-minute UTC boundary strictly after the moment the bot sees
+the signal**, never on the minute it arrives: seen 09:16 or 09:19 -> 09:20; seen exactly 09:10:00 -> 09:15;
+seen 09:14:59.9 -> 09:20 (less than 1 s left to send). With 300 s expiry every order closes on a boundary,
+and each later level (or tie repeat) goes on the next boundary after the previous order settles: L0 09:20,
+L1 09:30, L2 09:40. The result of the 09:20 order is only known just after 09:25:00, so 09:25 is not
+reachable. The channel's own entry time and `mg_entries` are not used for timing; the channel time and the
+aligned time are both stored per ladder and the report shows the median difference.
+One helper does this: `mg.next_boundary(t)`.
+
+## Demo lock (`guard.py`, no config switch)
+- Start is refused (exit 3) if `data/HALT` exists, the secret frame is not `42["auth",{...,"isDemo":1,...}]`
+  with a session, or an endpoint is not `wss://` on `demo-api-eu.po.market` / `try-demo-eu.po.market`.
+- After every (re)connect no order is possible until `successauth` AND a `successupdateBalance` with
+  `isDemo: 1` arrived on that connection.
+- Any incoming payload with `isDemo` other than 1 (balance, order replies, deal lists, nested), or any
+  balance event without `isDemo: 1`, writes `data/HALT`, stops the bot and it stays stopped
+  (systemd `RestartPreventExitStatus=3`) until Snad deletes the file by hand.
+- Send side: every outgoing `openOrder` frame is parsed and must carry `isDemo` exactly 1, checked right
+  before `ws.send`; otherwise HALT.
+- TLS is verified (`websockets` defaults). The vendored ChipaDevTeam library disables verification, so
+  none of its connection code is used; only its message formats were copied.
+- The auth frame and session are never logged.
+
+## Protocol notes
+Verified live with a connect-only probe: engine.io open `0{sid}`, client `40`, server `40{sid}`, auth frame,
+ping `2` / pong `3`, binary events `451-[name,{_placeholder}]` + one JSON binary frame, `updateAssets`,
+`successauth`, `updateOpenedDeals`, `successupdateBalance {balance, isDemo}`.
+Taken from the library, **not verified live** (first demo trade will tell):
+- order: `42["openOrder",{"asset","amount","action":"call|put","isDemo":1,"requestId","optionType":100,"time":300}]`
+- open reply `successopenOrder` with `id` (deal id) and `requestId` (fallback match on asset + amount),
+  `failopenOrder` on refusal, optional `percentProfit`.
+- close `successcloseOrder` as `{profit, deals:[{id, openPrice, closePrice, profit, ...}]}`; a list of
+  deals or a single deal is also accepted; `updateClosedDeals` is used if the server sends it.
+- result = closePrice vs openPrice in the order's direction (equal = tie); without prices: profit > 0 win,
+  else loss (library rule). The first closed deal's key names are logged once to confirm this.
+- asset rows: index 1 symbol, 5 payout %, 9 is_otc, 14 tradable.
+
+## Restart safety
+Each order row is written (`sending`) before the frame is sent; `UNIQUE(ladder_id, level, attempt)` makes a
+second placement of a level impossible. An order whose open reply never came is left `unconfirmed` and
+never resent. On start, `reconcile()` settles unsettled orders from the server's opened/closed deal lists
+(or waits for their close), then ends the ladder: `won` if its last order won, else `interrupted`.
+Ladders are never continued after a restart. Scheduled ladders whose entry is still ahead are re-armed,
+past ones become `missed_restart`.
+
+## Files
+- `bot.py` service entry (`python -m po_demo.bot run`, `check` = offline preflight), `client.py` socket.io
+  client, `guard.py` demo lock, `protocol.py` framing + message formats, `mg.py` ladder math, boundary rule,
+  Wilson CI, `mapping.py`, `signals.py` (recorder, read-only), `store.py` (own DB), `report.py`.
+- `data/po_demo.db`: `signals_seen`, `ladders` (signal, channel, asset, direction, channel vs aligned entry,
+  status, final level, P&L), `orders` (level, attempt, stake, payout, open/close times, result, P&L, deal id).
+- `config.example.json` -> `/opt/po-demo/config.json` (optional): `channels`, `exposure_cap`, `signals_db`.
+  Env overrides: `PO_DEMO_ROOT`, `PO_DEMO_CONFIG`, `PO_DEMO_SIGNALS_DB`, `PO_DEMO_EXPOSURE_CAP`.
+- `report.py`: per channel and overall: ladders, wins at each level, full losses, first-entry (L0) win rate
+  with 95% Wilson CI vs break-even at the observed payout, net P&L, max drawdown, peak money at risk,
+  counts (signals, no_equivalent, capped, aborted, interrupted, closed), entry offset vs channel time.
+  `python -m po_demo.report --compact` (under 1,500 chars) is what `daily_section.sh` prints.
+- `po-demo.service`: User=po-demo, CPUQuota=20%, MemoryMax=256M, ProtectSystem=strict, writes only `data/`.
+
+## Deploy (not done; for Snad)
+1. `useradd --system --home /opt/po-demo --shell /usr/sbin/nologin po-demo`
+2. Copy this directory to `/opt/po-demo/po_demo`, `python3 -m venv /opt/po-demo/venv`,
+   `/opt/po-demo/venv/bin/pip install -r /opt/po-demo/po_demo/requirements.txt` (Python 3.11+).
+3. `mkdir /opt/po-demo/data && chown po-demo: /opt/po-demo/data`;
+   `chown po-demo: /opt/po-demo/secrets/ssid && chmod 400 /opt/po-demo/secrets/ssid`.
+4. The recorder DB is WAL mode: po-demo needs read access to `signals.db`, `-wal` and `-shm` (they are 0644
+   today) and they must exist (the recorder keeps them while it runs).
+5. `sudo -u po-demo /opt/po-demo/venv/bin/python -m po_demo.bot check`, then install the unit.
+6. Append `po_demo/daily_section.sh` to the 07:00 report.
+
+## Tests (Mac)
+```
+cd po_demo && python3 -m venv .venv && . .venv/bin/activate && pip install -r requirements-dev.txt
+python -m pytest -q tests
+```
+All tests use a fake socket.io server and a fake clock in temp dirs; no network.

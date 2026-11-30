@@ -1,0 +1,29 @@
+[Unit]
+Description=Pocket Option DEMO signal-mirror bot (demo account only)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=900
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=po-demo
+Group=po-demo
+WorkingDirectory=/opt/po-demo
+ExecStart=/opt/po-demo/venv/bin/python -m po_demo.bot run
+Environment=PYTHONUNBUFFERED=1
+Restart=on-failure
+RestartSec=60
+# 3 = demo guard halt or refused secret, 4 = session refused: both need Snad, so no restart loop
+RestartPreventExitStatus=3 4
+Nice=10
+CPUQuota=20%
+MemoryMax=256M
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/opt/po-demo/data
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

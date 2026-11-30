@@ -1,0 +1,163 @@
+"""Ladder state machine end to end against the fake server: entry timing, win at level k, full loss,
+tie repeat, cap, balance, payout floor, closed asset, signal classification, guard halt mid-ladder."""
+import asyncio
+import os
+
+import pytest
+from conftest import T0, FakeClock, FakePOServer, make_bot, make_signal, run
+from po_demo import mg
+from po_demo.guard import GuardError
+
+
+async def _run_one(settings, guard, server, sig=None, clock=None, prep=None):
+    bot = await make_bot(settings, server, guard, clock=clock or FakeClock(T0 + 60))
+    if prep:
+        prep(bot)
+    status = bot.handle_signal(sig or make_signal())
+    await asyncio.gather(*list(bot.tasks))
+    lid = bot.s.signal((sig or make_signal()).id)["ladder_id"]
+    lad = bot.s.ladder(lid) if lid else None
+    orders = bot.s.orders(lid) if lid else []
+    return bot, status, lad, orders
+
+
+def test_win_at_level_0_on_next_boundary(settings, guard):
+    server = FakePOServer(results=["win"])
+    _, status, lad, orders = run(_run_one(settings, guard, server))
+    assert status == "scheduled"
+    assert lad["status"] == "won" and lad["final_level"] == 0
+    assert lad["pnl"] == pytest.approx(0.85)
+    assert lad["aligned_entry_utc"] == T0 + 300          # seen at T0+60 -> next 5-minute mark
+    assert lad["channel_entry_utc"] == T0 + 600          # channel time recorded, not used
+    assert [o["open_utc"] for o in orders] == [T0 + 300]
+    sent = server.orders[0]
+    assert sent["isDemo"] == 1 and sent["asset"] == "EURUSD_otc" and sent["action"] == "call"
+    assert sent["time"] == 300 and sent["amount"] == 1.0
+
+
+def test_win_at_level_2_each_level_on_following_boundary(settings, guard):
+    server = FakePOServer(results=["loss", "loss", "win"])
+    _, _, lad, orders = run(_run_one(settings, guard, server))
+    assert [o["stake"] for o in orders] == [1.0, 2.18, 4.74]
+    assert [o["open_utc"] for o in orders] == [T0 + 300, T0 + 600, T0 + 900]
+    assert [o["result"] for o in orders] == ["loss", "loss", "win"]
+    assert lad["status"] == "won" and lad["final_level"] == 2
+    assert lad["pnl"] == pytest.approx(0.85, abs=0.011)
+
+
+def test_full_loss_after_level_7(settings, guard):
+    server = FakePOServer(results=["loss"] * 8)
+    _, _, lad, orders = run(_run_one(settings, guard, server))
+    assert [o["stake"] for o in orders] == mg.ladder(1.0, 85)
+    assert [o["level"] for o in orders] == list(range(8))
+    assert lad["status"] == "full_loss" and lad["final_level"] == 7
+    assert lad["pnl"] == pytest.approx(-427.16)
+    assert len(server.orders) == 8
+
+
+def test_tie_repeats_same_level_once(settings, guard):
+    server = FakePOServer(results=["tie", "win"])
+    _, _, lad, orders = run(_run_one(settings, guard, server))
+    assert [(o["level"], o["attempt"], o["stake"]) for o in orders] == [(0, 0, 1.0), (0, 1, 1.0)]
+    assert orders[1]["open_utc"] == T0 + 600
+    assert lad["status"] == "won" and lad["final_level"] == 0
+
+
+def test_second_tie_ends_ladder(settings, guard):
+    server = FakePOServer(results=["loss", "tie", "tie"])
+    _, _, lad, orders = run(_run_one(settings, guard, server))
+    assert [(o["level"], o["attempt"]) for o in orders] == [(0, 0), (1, 0), (1, 1)]
+    assert orders[1]["stake"] == orders[2]["stake"] == 2.18
+    assert lad["status"] == "aborted" and "second tie" in lad["note"]
+
+
+def test_exposure_cap_blocks_new_ladder(settings, guard):
+    settings.exposure_cap = 5.0
+    server = FakePOServer(results=["win"])
+
+    def prep(bot):
+        bot.exposure[999] = 4.5   # another ladder's open stake
+    _, _, lad, orders = run(_run_one(settings, guard, server, prep=prep))
+    assert lad["status"] == "capped"
+    assert orders == [] and server.orders == []
+
+
+def test_balance_must_cover_next_stake(settings, guard):
+    server = FakePOServer(balance=1.5, results=["loss"])
+    _, _, lad, orders = run(_run_one(settings, guard, server))
+    assert len(orders) == 1
+    assert lad["status"] == "aborted" and "balance" in lad["note"]
+
+
+def test_low_payout_refused_before_any_order(settings, guard):
+    server = FakePOServer(payout=55)
+    _, _, lad, orders = run(_run_one(settings, guard, server))
+    assert lad["status"] == "aborted" and "payout" in lad["note"]
+    assert orders == [] and server.orders == []
+
+
+def test_closed_asset_not_traded(settings, guard):
+    server = FakePOServer()
+    sig = make_signal(asset="EURJPY")   # fake asset list has EURJPY_otc with tradable False
+    _, _, lad, orders = run(_run_one(settings, guard, server, sig=sig))
+    assert lad["status"] == "closed"
+    assert orders == [] and server.orders == []
+
+
+def test_signal_classification_without_late_skip(settings, guard):
+    async def go():
+        server = FakePOServer()
+        bot = await make_bot(settings, server, guard, clock=FakeClock(T0 + 60))
+        st = [
+            bot.handle_signal(make_signal(1, asset="GBPNZD")),                      # no PO code
+            bot.handle_signal(make_signal(2, entry=int(T0 - 7200))),                # 2 h after channel time
+            bot.handle_signal(make_signal(3, chat="3180705668", entry=int(T0 - 7200))),  # repost elsewhere
+            bot.handle_signal(make_signal(4, chat="999")),                         # not a configured chat
+            bot.handle_signal(make_signal(5, chat="1385109737", asset="USDPKR", direction="PUT")),
+            bot.handle_signal(make_signal(6, direction="SIDEWAYS")),
+        ]
+        n_tasks = len(bot.tasks)
+        for t in list(bot.tasks):
+            t.cancel()
+        return bot, st, n_tasks, server
+    bot, st, n_tasks, server = run(go())
+    assert st == ["no_equivalent", "scheduled", "shared", "other_channel", "scheduled", "unparsed"]
+    assert n_tasks == 2
+    s2, s3, s5 = bot.s.signal(2), bot.s.signal(3), bot.s.signal(5)
+    assert s2["ladder_id"] == s3["ladder_id"]
+    assert s2["aligned_entry_utc"] == T0 + 300 and s2["channel_entry_utc"] == T0 - 7200
+    assert s5["channel"] == "PocketSignals" and s5["po_asset"] == "USDPKR_otc"
+    assert bot.s.signal(4) is None
+    assert server.orders == []
+
+
+def test_poll_sets_watermark_first_then_trades_new_rows(settings, guard):
+    async def go():
+        server = FakePOServer()
+        bot = await make_bot(settings, server, guard, rows=[make_signal(10)], clock=FakeClock(T0 + 60))
+        first = await bot.poll_once()
+        bot.src.rows.append(make_signal(11))
+        second = await bot.poll_once()
+        for t in list(bot.tasks):
+            t.cancel()
+        return bot, first, second
+    bot, first, second = run(go())
+    assert (first, second) == (0, 1)
+    assert bot.s.signal(10) is None and bot.s.signal(11)["status"] == "scheduled"
+    assert bot.s.meta("last_signal_id") == "11"
+
+
+def test_real_account_deal_mid_ladder_halts(settings, guard):
+    server = FakePOServer(results=["loss"], deal_is_demo=0)
+
+    async def go():
+        bot = await make_bot(settings, server, guard, clock=FakeClock(T0 + 60))
+        bot.handle_signal(make_signal())
+        with pytest.raises(GuardError):
+            await asyncio.gather(*list(bot.tasks))
+        return bot
+    bot = run(go())
+    assert os.path.exists(settings.halt_path)
+    lad = bot.s.ladder(bot.s.signal(1)["ladder_id"])
+    assert lad["status"] == "aborted" and lad["note"] == "demo guard halt"
+    assert len(server.orders) == 1
