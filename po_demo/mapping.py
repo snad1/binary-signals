@@ -17,10 +17,14 @@ KNOWN = frozenset({
 
 
 def po_code(asset, source):
-    """Candidate PO code for a recorder asset ('USD/BRL' or 'USDBRL') and source; None if not a pair."""
-    a = re.sub(r"\bOTC\b", "", str(asset or "").upper())
-    a = re.sub(r"[^A-Z]", "", a)
-    if len(a) != 6:
+    """Candidate PO code for a recorder asset ('USD/BRL', 'USDBRL', 'UKBRENT', '#AAPL') and source.
+
+    Not limited to currency pairs: commodities and stocks ('UKBrent_otc', '#AAPL_otc') are matched
+    case-insensitively against the live asset list, so the recorder's upper-casing does not matter.
+    """
+    a = re.sub(r"(?:_|\b)OTC\b", "", str(asset or "").upper())
+    a = re.sub(r"[^A-Z0-9#]", "", a)
+    if len(a) < 3:
         return None
     return a + "_otc" if source == "otc" else a
 
