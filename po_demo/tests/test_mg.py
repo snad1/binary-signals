@@ -72,3 +72,10 @@ def test_wilson_and_break_even():
     assert lo < 0.54 < hi
     assert mg.wilson(0, 0) == (0.0, 0.0, 1.0)
     assert mg.break_even(0.85) == pytest.approx(0.5405, abs=1e-4)
+
+
+def test_ladder_cost_by_payout():
+    assert mg.ladder_cost(1.0, 92) == pytest.approx(330.14, abs=0.02)
+    assert mg.ladder_cost(1.0, 85) == pytest.approx(427.16, abs=0.02)
+    assert mg.ladder_cost(1.0, 80) == pytest.approx(524.68, abs=0.02)
+    assert mg.ladder_cost(1.0, 70) == pytest.approx(846.35, abs=0.02)

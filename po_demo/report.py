@@ -117,6 +117,7 @@ def _counts_text(st):
     ls = st["lad_status"]
     aborted = ls.get("aborted", 0) + ls.get("missed_restart", 0)
     txt = (f"sig {st['signals']} noeq {st['sig_status'].get('no_equivalent', 0)} cap {ls.get('capped', 0)} "
+           f"lowpay {ls.get('low_payout', 0)} costly {ls.get('too_costly', 0)} "
            f"abort {aborted} int {ls.get('interrupted', 0)} closed {ls.get('closed', 0)}")
     if st["offset_med_min"] is not None:
         txt += f" | entry {st['offset_med_min']:+.0f}m vs chan ({st['after_channel']}/{st['n_offsets']} after)"

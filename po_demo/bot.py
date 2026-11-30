@@ -152,6 +152,16 @@ class Bot:
                     self._end(lid, "closed", 0.0, note="asset not tradable at entry")
                     return
                 pct = self.c.payout(asset)
+                if first:
+                    if pct is None or pct < cfg.min_entry_payout_pct:
+                        self._end(lid, "low_payout", 0.0,
+                                  note=f"payout {pct}% under the {cfg.min_entry_payout_pct:g}% entry minimum")
+                        return
+                    cost = mg.ladder_cost(cfg.base_stake, pct, cfg.max_level, cfg.min_payout_pct)
+                    if cost > cfg.max_ladder_cost + 1e-9:
+                        self._end(lid, "too_costly", 0.0,
+                                  note=f"full ladder at {pct}% costs {cost:.2f} > {cfg.max_ladder_cost:.2f}")
+                        return
                 try:
                     r = mg.ratio_from_pct(pct, cfg.min_payout_pct)
                 except mg.PayoutError as e:

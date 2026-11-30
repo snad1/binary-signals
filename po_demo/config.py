@@ -56,6 +56,11 @@ class Settings:
     base_stake: float = 1.0
     max_level: int = 7
     min_payout_pct: float = 60.0
+    # Snad 2026-11-30: a new ladder only starts when the asset pays at least this much and a full loss at that
+    # payout would cost no more than max_ladder_cost. min_payout_pct stays the floor for levels already running,
+    # so a payout dip mid-ladder does not abandon the losses it is trying to recover.
+    min_entry_payout_pct: float = 80.0
+    max_ladder_cost: float = 500.0
     exposure_cap: float = 500.0
     poll_s: float = 5.0
     ready_timeout_s: float = 45.0
@@ -80,11 +85,13 @@ class Settings:
         return os.path.join(self.data_dir, "HALT")
 
     def apply(self, cfg):
-        """Apply a config dict (keys: channels, exposure_cap, signals_db). Demo hosts are not configurable."""
+        """Apply a config dict (keys: channels, exposure_cap, min_entry_payout_pct, max_ladder_cost, signals_db).
+        Demo hosts are not configurable."""
         if cfg.get("channels"):
             self.channels = normalize_channels(cfg["channels"])
-        if cfg.get("exposure_cap") is not None:
-            self.exposure_cap = float(cfg["exposure_cap"])
+        for key in ("exposure_cap", "min_entry_payout_pct", "max_ladder_cost"):
+            if cfg.get(key) is not None:
+                setattr(self, key, float(cfg[key]))
         if cfg.get("signals_db"):
             self.signals_db = str(cfg["signals_db"])
         return self
@@ -101,4 +108,8 @@ class Settings:
         s.signals_db = os.environ.get("PO_DEMO_SIGNALS_DB", s.signals_db)
         if os.environ.get("PO_DEMO_EXPOSURE_CAP"):
             s.exposure_cap = float(os.environ["PO_DEMO_EXPOSURE_CAP"])
+        if os.environ.get("PO_DEMO_MIN_ENTRY_PAYOUT"):
+            s.min_entry_payout_pct = float(os.environ["PO_DEMO_MIN_ENTRY_PAYOUT"])
+        if os.environ.get("PO_DEMO_MAX_LADDER_COST"):
+            s.max_ladder_cost = float(os.environ["PO_DEMO_MAX_LADDER_COST"])
         return s
