@@ -14,7 +14,9 @@ MSG=$(
   echo "Demo only: compare with your broker DEMO before any money. Details: report.py / claimed_strategy.py"
 )
 # Deriv DEMO section removed 2026-11-30: Snad stopped the Deriv bot (data kept in /opt/deriv-demo,
-# old script in /root/backups/deriv-stop-20261130). A Pocket Option demo section replaces it later.
-OUT=${MSG:0:$MAX}
+# old script in /root/backups/deriv-stop-20261130). Pocket Option demo section added 2026-11-30.
+PO=$(/opt/po-demo/po_demo/daily_section.sh 2>&1)
+OUT=$(printf '%s\n\n%s\n' "$MSG" "$PO")
+OUT=${OUT:0:$MAX}
 if [ -n "$DRY" ]; then printf '%s\n' "$OUT"; echo "[chars: ${#OUT}]"; exit 0; fi   # DRY=1 ./daily_claims_report.sh
 printf '%s\n' "$OUT" | /usr/local/bin/ops send --to telegram:680974641
