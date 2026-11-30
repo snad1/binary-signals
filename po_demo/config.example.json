@@ -1,0 +1,11 @@
+{
+  "channels": {
+    "-1003669697680": "Evelyn TYL Private",
+    "-1001940077808": "Magic Trader",
+    "-1003180705668": "Evelyn Smart Trades",
+    "-1002074799242": "Lorenzo Free",
+    "1385109737": "PocketSignals"
+  },
+  "exposure_cap": 500,
+  "signals_db": "/opt/binary-signals/data/signals.db"
+}
