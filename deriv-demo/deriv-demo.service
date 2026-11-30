@@ -1,0 +1,20 @@
+[Unit]
+Description=Deriv DEMO binary-options test bot (demo account only)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/deriv-demo
+ExecStart=/opt/deriv-demo/venv/bin/python -m dd.bot run
+Restart=on-failure
+RestartSec=30
+RestartPreventExitStatus=3
+Nice=10
+CPUQuota=20%
+MemoryMax=200M
+StandardOutput=append:/opt/deriv-demo/data/bot.log
+StandardError=append:/opt/deriv-demo/data/bot.log
+
+[Install]
+WantedBy=multi-user.target

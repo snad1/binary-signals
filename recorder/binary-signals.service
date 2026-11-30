@@ -1,0 +1,20 @@
+[Unit]
+Description=Binary-options signal recorder + PAPER ledger (Telegram read-only, no trading)
+After=network-online.target mt5-ic-terminal.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/binary-signals
+ExecStart=/opt/binary-signals/venv/bin/python -u reader.py
+Environment=PYTHONUNBUFFERED=1
+Nice=10
+CPUQuota=25%
+MemoryMax=300M
+Restart=on-failure
+RestartSec=60
+StandardOutput=append:/opt/binary-signals/data/service.log
+StandardError=append:/opt/binary-signals/data/service.log
+
+[Install]
+WantedBy=multi-user.target

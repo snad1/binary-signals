@@ -1,0 +1,102 @@
+# binary-signals config. PAPER ONLY: this service never places trades anywhere.
+telegram:
+  # (legacy single channel; ignored when the channels: list below is set)
+  # Channel to read: @username, t.me link, or numeric id like -1001234567890
+  # (run `venv/bin/python login.py --list` after login to see ids of channels you are in).
+  channel: -1003669697680
+  session: /opt/binary-signals/secrets/binary_signals   # Telethon adds .session
+  secrets_file: /opt/binary-signals/secrets/telegram.json  # {"api_id": ..., "api_hash": "..."} 0600
+  backfill_days: 0          # on service start, also read the last N days of history (0 = off)
+
+# Channels read by the ONE Telegram client (read-only). id = Telethon peer id (-100...) or @name.
+# Per channel: label (reports), tz (used when a signal has no timezone), expiry_s (default expiry),
+# max_mg (the channel's own Martingale levels), unmarked_otc (pairs without 'OTC':
+#   never = real market | weekend = OTC on weekends only | always = OTC), templates (extra line regexes).
+# If this list is missing, telegram.channel + parser.default_tz are used (old single-channel mode).
+channels:
+  - id: -1003669697680
+    label: "Evelyn TYL Private"
+    tz: "UTC-4"           # posts say 'TIMEZONE (UTC-4) New York'
+    expiry_s: 300
+    max_mg: 3
+    unmarked_otc: never   # always writes 'OTC'
+  - id: -1001940077808
+    label: "Magic Trader"
+    tz: "UTC-3"           # session notices: 'STARTS AT 8:30 AM (UTC-3)'
+    expiry_s: 300         # '🕐 TIME TO 01:35' after entry 01:30
+    max_mg: 2             # '1st GALE', '2nd GALE'
+    unmarked_otc: weekend # never writes 'OTC'; trades Sat/Sun and exotic pairs -> broker OTC at weekends
+    templates:
+      - '^\s*(?P<asset>[A-Z]{3}/[A-Z]{3}(?:[ -]?OTC)?)\s*;\s*(?P<time>\d{1,2}:\d{2})\s*;\s*(?P<direction>CALL|PUT)\b.*$'
+  - id: -1003180705668
+    label: "Evelyn Smart Trades"
+    tz: "UTC-4"           # same card format as Evelyn TYL; reposts private-club signals, often hours late
+    expiry_s: 300
+    max_mg: 3
+    unmarked_otc: never
+  - id: -1002074799242
+    label: "Lorenzo Free"
+    tz: "UTC+0"           # 'TIMEZONE (UTC+0) UTC'
+    expiry_s: 300
+    max_mg: 3
+    unmarked_otc: never
+
+paths:
+  db: /opt/binary-signals/data/signals.db
+  events: /opt/binary-signals/data/events.jsonl
+
+parser:
+  default_tz: "UTC-4"       # used when a signal has no timezone (Ghana = UTC+0). Many channels use UTC-3.
+  tz_aliases:               # extra named zones -> offset
+    "BRASILIA": "-03:00"
+    "BRT": "-03:00"
+    "IST": "+05:30"
+    "WAT": "+01:00"
+    "GHANA": "+00:00"
+    "EST": "-05:00"
+    "MSK": "+03:00"
+  default_expiry_s: 300     # used only if a signal has no expiry at all (flagged 'expiry_defaulted')
+  max_mg_steps: 3           # parser upper bound
+  asset_aliases:            # raw name (upper, no separators) -> canonical
+    GOLD: XAUUSD
+    SILVER: XAGUSD
+    BITCOIN: BTCUSD
+    ETHEREUM: ETHUSD
+  # Optional per-line templates (Python regex, named groups: asset, direction, time, expiry, tz).
+  # Tried on every line before the generic extractor. Example for 'M5;EURUSD;14:05;PUT':
+  templates:
+    - '^\s*M(?P<expiry>\d{1,2})\s*[;|,]\s*(?P<asset>[A-Z/]{6,9}(?:[ -]?OTC)?)\s*[;|,]\s*(?P<time>\d{1,2}:\d{2})\s*[;|,]\s*(?P<direction>CALL|PUT)\s*$'
+    - '^\s*(?P<time>\d{1,2}:\d{2})\s*[;|,]\s*(?P<asset>[A-Z/]{6,9}(?:[ -]?OTC)?)\s*[;|,]\s*(?P<direction>CALL|PUT)\s*(?:[;|,]\s*M(?P<expiry>\d{1,2}))?\s*$'
+
+assets:
+  # canonical -> data source. Anything else = 'unsupported' (counted, not in win rate).
+  binance: {BTCUSD: BTCUSDT, BTCUSDT: BTCUSDT, ETHUSD: ETHUSDT, ETHUSDT: ETHUSDT,
+            SOLUSD: SOLUSDT, SOLUSDT: SOLUSDT, BNBUSD: BNBUSDT, XRPUSD: XRPUSDT, LTCUSD: LTCUSDT}
+  mt5: [EURUSD, GBPUSD, USDJPY, AUDUSD, USDCAD, USDCHF, NZDUSD, EURJPY, GBPJPY, EURGBP,
+        AUDJPY, EURAUD, EURCHF, GBPCHF, CADJPY, AUDCAD, XAUUSD, XAGUSD]
+
+prices:
+  mt5_python: /root/.mt5-icmarkets/drive_c/Python310/python.exe
+  mt5_prefix: /root/.mt5-icmarkets
+  mt5_display: ":101"
+  mt5_price: bid            # bid | mid  (what the 'price' of an FX tick means)
+  mt5_server_offset: auto   # auto = New York time + 7h (IC Markets GMT+2/+3). Or a fixed hours number.
+  tick_lookback_s: 180      # last tick must be within this many seconds before t, else 1-min fallback
+  binance_sleep_s: 0.05     # pause between Binance REST calls
+  settle_delay_s: 120       # check a signal only this long after its last possible expiry
+
+checker:
+  interval_s: 120           # how often the service looks for due signals (cheap when nothing is due)
+  attach_window_s: 7200     # a result post attaches to a signal at most this long after its entry
+
+ledger:
+  start_balance: 1000.0
+  stake_pct: 1.0            # fixed stake = 1% of START balance ($10)
+  payout: 0.85
+  mg_max_steps: 1           # Martingale cap for the MG variant (0 = none)
+  daily_stop_full_losses: 1 # MG variant: stop for the day after this many fully lost sequences (0 = off)
+  nomg_daily_stop_losses: 0 # no-MG variant: stop after N losses per day (0 = off)
+  day_tz: "+00:00"          # day boundary for daily stop and per-day report (Ghana)
+
+report:
+  min_signals_for_verdict: 100

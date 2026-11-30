@@ -1,0 +1,875 @@
+{
+ "_note": "REAL SAMPLES copied read-only from Snad's Telegram channels on 2026-11-28 for parser tests. Not synthetic. Text only (media dropped). Last ~40 text posts per channel + a few loss/cancel posts.",
+ "channels": {
+  "-1001940077808": {
+   "label": "Magic Trader",
+   "title": "Magic Trader Signals",
+   "messages": [
+    {
+     "id": 93655,
+     "date_utc": 1794666984,
+     "reply_to": null,
+     "text": "❌ Folks. We're continuing with the analysis."
+    },
+    {
+     "id": 93666,
+     "date_utc": 1794671762,
+     "reply_to": null,
+     "text": "❌ Folks. We're continuing with the analysis."
+    },
+    {
+     "id": 93725,
+     "date_utc": 1794835548,
+     "reply_to": null,
+     "text": "❌ Folks. We're continuing with the analysis."
+    },
+    {
+     "id": 93751,
+     "date_utc": 1794858015,
+     "reply_to": null,
+     "text": "❌ Folks. We're continuing with the analysis."
+    },
+    {
+     "id": 93771,
+     "date_utc": 1794866401,
+     "reply_to": null,
+     "text": "❌ Folks. We're continuing with the analysis."
+    },
+    {
+     "id": 93825,
+     "date_utc": 1794917458,
+     "reply_to": null,
+     "text": "❌ Folks. We're continuing with the analysis."
+    },
+    {
+     "id": 94831,
+     "date_utc": 1795838825,
+     "reply_to": null,
+     "text": "GBP/JPY; 01:10; PUT 🟥\n\n🕐 TIME TO 01:15\n\n1st GALE — TIME TO 01:20\n2nd GALE —> TIME TO 01:25\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here"
+    },
+    {
+     "id": 94833,
+     "date_utc": 1795840135,
+     "reply_to": null,
+     "text": "WIN WITH GALE ✅"
+    },
+    {
+     "id": 94834,
+     "date_utc": 1795840209,
+     "reply_to": null,
+     "text": "GBP/CAD; 01:30; PUT 🟥\n\n🕐 TIME TO 01:35\n\n1st GALE — TIME TO 01:40\n2nd GALE —> TIME TO 01:45\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here"
+    },
+    {
+     "id": 94836,
+     "date_utc": 1795840828,
+     "reply_to": null,
+     "text": "WIN WITH GALE ✅"
+    },
+    {
+     "id": 94837,
+     "date_utc": 1795840981,
+     "reply_to": null,
+     "text": "📊 Operations Report - EARLY MORNING SESSION\n(NOVEMBER 28th)\n\nGBP/JPY;00:30;PUT->GAIN✅\nGBP/JPY;01:00;PUT->GAIN✅\nGBP/JPY;01:10;PUT->GAIN✅\nGBP/CAD;01:30;PUT->GAIN✅\n\n4 WINS ✅\n0 LOSSES ❌"
+    },
+    {
+     "id": 94838,
+     "date_utc": 1795841058,
+     "reply_to": null,
+     "text": "Who profited in this WIM STREAK? ✅💚\n\n🎯 If you've already reached your goal, now is the time to stop and protect your results!\n\nIf you still wish to continue trading, consider reducing the value of your entries compared to usual or switching to a DEMO account.\n\nRemember: knowing when to stop is also part of good management! ⚠️"
+    },
+    {
+     "id": 94839,
+     "date_utc": 1795841863,
+     "reply_to": null,
+     "text": "We're continuing operations ✅\n\nKeep the brokerage open!!\n\nFor those who haven't started making money with us yet 👇🏻\n\nWATCH THIS VIDEO\n\n📊Create your account here and earn $10,000"
+    },
+    {
+     "id": 94840,
+     "date_utc": 1795841932,
+     "reply_to": null,
+     "text": "USD/PKR;02:00;PUT 🟥\n\n🕐 TIME TO 02:05\n\n1st GALE — TIME TO 02:10\n2nd GALE —> TIME TO 02:15\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here"
+    },
+    {
+     "id": 94842,
+     "date_utc": 1795842812,
+     "reply_to": null,
+     "text": "WIN WITH GALE ✅"
+    },
+    {
+     "id": 94843,
+     "date_utc": 1795842823,
+     "reply_to": null,
+     "text": "USD/PKR;02:15;PUT 🟥\n\n🕐 TIME TO 02:20\n\n1st GALE — TIME TO 02:25\n2nd GALE —> TIME TO 02:30\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here"
+    },
+    {
+     "id": 94845,
+     "date_utc": 1795843726,
+     "reply_to": null,
+     "text": "DIRECT WIN ✅"
+    },
+    {
+     "id": 94846,
+     "date_utc": 1795844035,
+     "reply_to": null,
+     "text": "USD/CAD; 02:35; PUT 🟥\n\n🕐 TIME TO 02:40\n\n1st GALE — TIME TO 02:45\n2nd GALE —> TIME TO 02:50\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here"
+    },
+    {
+     "id": 94848,
+     "date_utc": 1795845085,
+     "reply_to": null,
+     "text": "WIN WITH GALE ✅"
+    },
+    {
+     "id": 94849,
+     "date_utc": 1795845235,
+     "reply_to": null,
+     "text": "NZD/USD; 02:55; PUT 🟥\n\n🕐 TIME TO 03:00\n\n1st GALE — TIME TO 03:05\n2nd GALE —> TIME TO 03:10\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here"
+    },
+    {
+     "id": 94851,
+     "date_utc": 1795845740,
+     "reply_to": null,
+     "text": "DIRECT WIN ✅"
+    },
+    {
+     "id": 94852,
+     "date_utc": 1795845868,
+     "reply_to": null,
+     "text": "📊 Operations Report - EARLY MORNING SESSION\n(NOVEMBER 28th)\n\nGBP/JPY;00:30;PUT->GAIN✅\nGBP/JPY;01:00;PUT->GAIN✅\nGBP/JPY;01:10;PUT->GAIN✅\nGBP/CAD;01:30;PUT->GAIN✅\nUSD/PKR;02:00;PUT->GAIN✅\nUSD/PKR;02:15;PUT->GAIN✅\nUSD/CAD;02:35;PUT->GAIN✅\nNZD/USD;02:55;PUT->GAIN✅\n\n8 WINS ✅\n0 LOSSES ❌"
+    },
+    {
+     "id": 94855,
+     "date_utc": 1795861801,
+     "reply_to": null,
+     "text": "‼️ SET YOUR ALARMS ‼️\n\nTHE \"MORNING SESSION\" WILL START IN 60 MINUTES\n\nSTARTS AT 8:30 AM (UTC-3)\n\n🇬🇧 UK – Starts at 12:30 PM\n🇺🇸 Miami – Starts at 7:30 AM\n🇳🇬 Nigeria – Starts at 12:30 PM\n🇮🇳 India – Starts at 5:00 PM\n🇵🇭 Philippines – Starts at 7:30 PM\n🇬🇭 Ghana – Starts at 11:30 AM\n🇰🇪 Kenya – Starts at 2:30 PM\n🇨🇲 Cameroon – Starts at 12:30 PM\n🇯🇲 Jamaica – Starts at 6:30 AM\n🇿🇦 South Africa – Starts at 1:30 PM\n\nDuration: 3 hours\n\nWE WILL SEND 5 TO 7 HIGH-QUALITY SIGNALS"
+    },
+    {
+     "id": 94857,
+     "date_utc": 1795864152,
+     "reply_to": null,
+     "text": "⚠️⚠️TO PARTICIPATE IN SATURDAY'S SESSION\nFOLLOW THE STEP-BY-STEP INSTRUCTIONS BELOW⚠️⚠️\n\n1st ✅ —> Create your account with the broker using the link below and GET $10,000 FOR FREE to start trading with us without risking your own money.\n\nYou will be able to test all our trades with ZERO risk!\n\n👇🏻👇🏻👇🏻👇🏻\n\nCREATE YOUR ACCOUNT HERE AND WIN $10,000\n\n—————————————————————\n\n2nd ✅ —> Watch the video below and learn how to deposit and how to join us in the night session!!\n\n👇🏻👇🏻👇🏻👇🏻\n\nCLICK HERE AND WATCH THE VIDEO"
+    },
+    {
+     "id": 94859,
+     "date_utc": 1795865776,
+     "reply_to": null,
+     "text": "Everyone be prepared with the broker open!\n\n📊Click here and create your broker account\n\nIf you have any questions, send a message to our support team CLICKING HERE"
+    },
+    {
+     "id": 94861,
+     "date_utc": 1795865833,
+     "reply_to": null,
+     "text": "USD/EGP; 08:40; PUT 🟥\n\n🕐 TIME TO 08:45\n\n1st GALE — TIME TO 08:50\n2nd GALE —> TIME TO 08:55\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here"
+    },
+    {
+     "id": 94863,
+     "date_utc": 1795866548,
+     "reply_to": null,
+     "text": "DIRECT WIN ✅"
+    },
+    {
+     "id": 94865,
+     "date_utc": 1795867152,
+     "reply_to": null,
+     "text": "USD/BDT; 09:00; PUT 🟥\n\n🕐 TIME TO 09:05\n\n1st GALE — TIME TO 09:10\n2nd GALE —> TIME TO 09:15\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here"
+    },
+    {
+     "id": 94867,
+     "date_utc": 1795868043,
+     "reply_to": null,
+     "text": "DIRECT WIN ✅"
+    },
+    {
+     "id": 94868,
+     "date_utc": 1795868952,
+     "reply_to": null,
+     "text": "AUD/NZD; 09:30; PUT 🟥\n\n🕐 TIME TO 09:35\n\n1st GALE — TIME TO 09:40\n2nd GALE —> TIME TO 09:45\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here"
+    },
+    {
+     "id": 94870,
+     "date_utc": 1795869317,
+     "reply_to": null,
+     "text": "DIRECT WIN ✅"
+    },
+    {
+     "id": 94871,
+     "date_utc": 1795869501,
+     "reply_to": null,
+     "text": "AUD/NZD; 09:40; PUT 🟥\n\n🕐 TIME TO 09:45\n\n1st GALE — TIME TO 09:50\n2nd GALE —> TIME TO 09:55\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here"
+    },
+    {
+     "id": 94874,
+     "date_utc": 1795870522,
+     "reply_to": null,
+     "text": "WIN WITH GALE ✅"
+    },
+    {
+     "id": 94875,
+     "date_utc": 1795870677,
+     "reply_to": null,
+     "text": "AUD/CHF; 10:00; PUT 🟥\n\n🕐 TIME TO 10:05\n\n1st GALE — TIME TO 10:10\n2nd GALE —> TIME TO 10:15\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here"
+    },
+    {
+     "id": 94877,
+     "date_utc": 1795871554,
+     "reply_to": null,
+     "text": "DIRECT WIN ✅"
+    },
+    {
+     "id": 94878,
+     "date_utc": 1795871674,
+     "reply_to": null,
+     "text": "📊 Operations Report SATURDAY SESSION\n (28/NOVEMBER)\n\n\nUSD/EGP;08:40;PUT->GAIN✅\nUSD/BDT;09:00;PUT->GAIN✅\nAUD/NZD;09:30;PUT->GAIN✅\nAUD/NZD;09:40;PUT->GAIN✅\nAUD/CHF;10:00;PUT->GAIN✅\n\n\n\n5 WINS ✅\n0 LOSS ❌"
+    },
+    {
+     "id": 94879,
+     "date_utc": 1795871697,
+     "reply_to": null,
+     "text": "Who made money on this AMAZING sequence? 🤑\n\nSend a message to our support team CLICKING HERE!\n\nI want to see your profits!🔥"
+    },
+    {
+     "id": 94880,
+     "date_utc": 1795873419,
+     "reply_to": null,
+     "text": "We're continuing operations ✅\n\nKeep the brokerage open!!\n\nFor those who haven't started making money with us yet 👇🏻\n\nWATCH THIS VIDEO\n\n📊Create your account here and earn $10,000"
+    },
+    {
+     "id": 94881,
+     "date_utc": 1795873459,
+     "reply_to": null,
+     "text": "AUD/CHF; 10:45; PUT 🟥\n\n🕐 TIME TO 10:50\n\n1st GALE — TIME TO 10:55\n2nd GALE —> TIME TO 11:00\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here"
+    },
+    {
+     "id": 94883,
+     "date_utc": 1795874420,
+     "reply_to": null,
+     "text": "WIN WITH GALE ✅"
+    },
+    {
+     "id": 94884,
+     "date_utc": 1795874499,
+     "reply_to": null,
+     "text": "EUR/AUD; 11:05; PUT 🟥\n\n🕐 TIME TO 11:10\n\n1st GALE — TIME TO 11:15\n2nd GALE —> TIME TO 11:20\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here"
+    },
+    {
+     "id": 94886,
+     "date_utc": 1795875267,
+     "reply_to": null,
+     "text": "DIRECT WIN ✅"
+    },
+    {
+     "id": 94887,
+     "date_utc": 1795875713,
+     "reply_to": null,
+     "text": "EUR/AUD; 11:25; PUT 🟥\n\n🕐 TIME TO 11:30\n\n1st GALE — TIME TO 11:35\n2nd GALE —> TIME TO 11:40\n\n📲 Click to open the broker\n🙋‍♂️ Don't know how to trade yet? Click here"
+    },
+    {
+     "id": 94889,
+     "date_utc": 1795876713,
+     "reply_to": null,
+     "text": "DIRECT WIN ✅"
+    },
+    {
+     "id": 94890,
+     "date_utc": 1795878113,
+     "reply_to": null,
+     "text": "📊 Operations Report SATURDAY SESSION\n (28/NOVEMBER)\n\n\nUSD/EGP;08:40;PUT->GAIN✅\nUSD/BDT;09:00;PUT->GAIN✅\nAUD/NZD;09:30;PUT->GAIN✅\nAUD/NZD;09:40;PUT->GAIN✅\nAUD/CHF;10:00;PUT->GAIN✅\nAUD/CHF;10:45;PUT->GAIN✅\nEUR/AUD;11:05;PUT->GAIN✅\nEUR/AUD;11:25;PUT->GAIN✅\n\n\n\n8 WINS ✅\n0 LOSS ❌"
+    },
+    {
+     "id": 94891,
+     "date_utc": 1795878210,
+     "reply_to": null,
+     "text": "16 CONSECUTIVE WINS ON THIS BEAUTIFUL SATURDAY! ✅🔥\n\nWho's with me on this incredible streak? I want to know who's following along! 🏆\n\nIf you want to continue with me on future trades, send me a message nowCLICK HERE!\n\nI want to see who's ready to continue on this journey! 🤑🚀"
+    }
+   ]
+  },
+  "-1003180705668": {
+   "label": "Evelyn Smart Trades",
+   "title": "Evelyn Smart Trades 📊📈📉",
+   "messages": [
+    {
+     "id": 26987,
+     "date_utc": 1794662484,
+     "reply_to": null,
+     "text": "❌ LOSS"
+    },
+    {
+     "id": 27291,
+     "date_utc": 1795262074,
+     "reply_to": null,
+     "text": "❌ LOSS"
+    },
+    {
+     "id": 27699,
+     "date_utc": 1795829877,
+     "reply_to": null,
+     "text": "📊 🇬🇧 GBP/JPY 🇯🇵 OTC\n🕘 Expiration 5M\n⏺ Entry at 20:30\n🟩 BUY\n\n🔽 Martingale levels \n1️⃣ level At 20:35\n2️⃣ level At 20:40\n3️⃣ level At 20:45"
+    },
+    {
+     "id": 27700,
+     "date_utc": 1795829877,
+     "reply_to": 27699,
+     "text": "✅WIN⁰ ✅ - ✅ DIRECT WIN ✅"
+    },
+    {
+     "id": 27701,
+     "date_utc": 1795829880,
+     "reply_to": null,
+     "text": "SESSION ONGOING IN THE MARATHON  CHANNEL \n\n🚀 Not in the  MARATHON TEAM yet?\n\nSend me a direct message, and I’ll help you get started. 😊\n\n📞 @Evelyntrades1"
+    },
+    {
+     "id": 27702,
+     "date_utc": 1795830733,
+     "reply_to": null,
+     "text": "📊 🇴🇲 OMR/CNY 🇨🇳 OTC\n🕘 Expiration 5M\n⏺ Entry at 21:30\n🟥 SELL\n\n🔽 Martingale levels \n1️⃣ level At 21:35\n2️⃣ level At 21:40\n3️⃣ level At 21:45"
+    },
+    {
+     "id": 27703,
+     "date_utc": 1795830733,
+     "reply_to": 27702,
+     "text": "✅WIN³ ✅ - Victory in Martingale 3"
+    },
+    {
+     "id": 27707,
+     "date_utc": 1795838655,
+     "reply_to": null,
+     "text": "🌙 NIGHT SESSION\n🛑 FINISHED\n\n💵 EARN $100! 💵\n\nJoin our monthly draw by sharing your results. The more you share, the better your chances to win! 🌟💰\n\n📎 @evelyntrades1"
+    },
+    {
+     "id": 27708,
+     "date_utc": 1795838655,
+     "reply_to": null,
+     "text": "🧾 REPORT\n🌙 NIGHT SESSION\n🗓 Friday, 27 November 2026.\n\n✅0 18:30 • 🇺🇸 USD/BDT 🇧🇩 OTC • SELL\n✅0 19:30 • 🇺🇸 USD/SGD 🇸🇬 OTC • SELL\n✅0 20:30 • 🇬🇧 GBP/JPY 🇯🇵 OTC • BUY\n✅3 21:30 • 🇴🇲 OMR/CNY 🇨🇳 OTC • SELL\n✅0 22:30 • 🇨🇦 CAD/JPY 🇯🇵 OTC • BUY\n\n✅ Wins 5️⃣ x 0️⃣ Losses ❌"
+    },
+    {
+     "id": 27710,
+     "date_utc": 1795838658,
+     "reply_to": null,
+     "text": "SESSION ONGOING IN THE MARATHON  CHANNEL \n\n🚀 Not in the  MARATHON TEAM yet?\n\nSend me a direct message, and I’ll help you get started. 😊\n\n📞 @Evelyntrades1"
+    },
+    {
+     "id": 27711,
+     "date_utc": 1795838752,
+     "reply_to": null,
+     "text": "🧾 DAILY REPORT\n🗓 Friday, 27 November 2026.\n\n\n🌑 OVERNIGHT SESSION\n➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖\n✅⁰ 00:30 • 🇳🇬 NGN/USD 🇺🇸 OTC • SELL\n✅⁰ 01:30 • 🇨🇭 CHF/NOK 🇳🇴 OTC • SELL\n✅⁰ 02:30 • 🇨🇦 CAD/CHF 🇨🇭 OTC • BUY\n✅⁰ 03:30 • 🇺🇸 USD/BDT 🇧🇩 OTC • SELL\n✅⁰ 04:30 • 🇺🇸 USD/RUB 🇷🇺 OTC • BUY\n\n🌤 MORNING SESSION\n➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖\n✅¹ 06:30 • 🇦🇺 AUD/CHF 🇨🇭 OTC • SELL\n✅⁰ 07:30 • 🇺🇸 USD/CLP 🇨🇱 OTC • SELL\n✅³ 08:30 • 🇸🇦 SAR/CNY 🇨🇳 OTC • SELL\n✅¹ 09:30 • 🇺🇸 USD/MYR 🇲🇾 OTC • BUY\n✅¹ 10:30 • 🇦🇪 AED/CNY 🇨🇳 OTC • BUY\n\n☀️ AFTERNOON SESSION\n➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖\n✅³ 12:30 • 🇺🇸 USD/CNH 🇨🇳 OTC • SELL\n✅⁰ 13:30 • 🇺🇸 USD/RUB 🇷🇺 OTC • SELL\n✅¹ 14:30 • 🇾🇪 YER/USD 🇺🇸 OTC • SELL\n✅³ 15:30 • 🇺🇸 USD/MYR 🇲🇾 OTC • BUY\n\n🌙 NIGHT SESSION\n➖➖➖➖➖➖➖➖➖➖➖➖➖➖➖\n✅⁰ 18:30 • 🇺🇸 USD/BDT 🇧🇩 OTC • SELL\n✅⁰ 19:30 • 🇺🇸 USD/SGD 🇸🇬 OTC • SELL\n✅⁰ 20:30 • 🇬🇧 GBP/JPY 🇯🇵 OTC • BUY\n✅³ 21:30 • 🇴🇲 OMR/CNY 🇨🇳 OTC • SELL\n✅⁰ 22:30 • 🇨🇦 CAD/JPY 🇯🇵 OTC • BUY\n\n\n✅ Wins 1️⃣9️⃣ x 0️⃣ Losses ❌"
+    },
+    {
+     "id": 27712,
+     "date_utc": 1795839032,
+     "reply_to": null,
+     "text": "COPY TRADING\nOPERATIONS REPORT (27/11)📊\n\nCHF/JPY OTC - 13:05 -> WIN ✅\nEUR/JPY OTC - 13:30 -> WIN ✅\nUSD/CAD OTC - 13:50 -> WIN ✅\nCAD/JPY OTC - 14:05 -> WIN ✅\nEUR/CHF OTC - 14:15 -> WIN ✅\nUSD/CHF OTC - 17:05 -> WIN ✅\nCAD/CHF OTC - 17:25 -> WIN ✅\nEUR/CHF OTC - 17:45 -> WIN ✅\nUSD/JPY OTC - 17:55 -> WIN ✅\nEUR/JPY OTC - 18:05 -> WIN ✅\nAUD/NZD OTC - 18:15 -> WIN ✅\nEUR/CHF OTC - 23:05 -> WIN ✅\nAUD/CAD OTC - 23:15 -> WIN ✅\nUSD/JPY OTC - 23:30 -> WIN ✅\nNZD/USD OTC - 23:40 -> WIN ✅\nCAD/JPY OTC - 23:50 -> WIN ✅\nEUR/GBP OTC - 00:00 -> WIN ✅\n\n1️⃣ 8️⃣ WINS ✅\n0️⃣ 0️⃣ LOSS ❌"
+    },
+    {
+     "id": 27713,
+     "date_utc": 1795839056,
+     "reply_to": null,
+     "text": "📢ATTENTION TEAM MEMBERS! 🚀📈\n\n🔥COPY TRADING IS CURRENTLY ONGOING IN THE MARATHON CHANNEL!💰\n\nInterested members should kindly reach out to @Evelyntrades1 for full information and guidance on how to get started.\n\n📩DM NOW FOR MORE DETAILS! ✅"
+    },
+    {
+     "id": 27714,
+     "date_utc": 1795839505,
+     "reply_to": null,
+     "text": "🚀 Team, let’s continue the session in the private channel. See you there! 💪📈"
+    },
+    {
+     "id": 27715,
+     "date_utc": 1795841761,
+     "reply_to": null,
+     "text": "🌑 OVERNIGHT SESSION\n✅ STARTED\n\n\n🕘 Expiration 5M\n🌐 TIMEZONE (UTC-4) New York"
+    },
+    {
+     "id": 27717,
+     "date_utc": 1795841761,
+     "reply_to": null,
+     "text": "📊 🇦🇺 AUD/CHF 🇨🇭 OTC\n🕘 Expiration 5M\n⏺ Entry at 00:30\n🟩 BUY\n\n🔽 Martingale levels \n1️⃣ level At 00:35\n2️⃣ level At 00:40\n3️⃣ level At 00:45"
+    },
+    {
+     "id": 27718,
+     "date_utc": 1795841761,
+     "reply_to": 27717,
+     "text": "✅WIN¹ ✅ - Victory in Martingale 1"
+    },
+    {
+     "id": 27719,
+     "date_utc": 1795841766,
+     "reply_to": null,
+     "text": "SESSION ONGOING IN THE MARATHON  CHANNEL \n\n🚀 Not in the  MARATHON TEAM yet?\n\nSend me a direct message, and I’ll help you get started. 😊\n\n📞 @Evelyntrades1"
+    },
+    {
+     "id": 27720,
+     "date_utc": 1795841774,
+     "reply_to": null,
+     "text": "🌑 OVERNIGHT SESSION\n✅ STARTED\n\n\n🕘 Expiration 5M\n🌐 TIMEZONE (UTC-4) New York"
+    },
+    {
+     "id": 27722,
+     "date_utc": 1795841774,
+     "reply_to": null,
+     "text": "📊 🇦🇺 AUD/CHF 🇨🇭 OTC\n🕘 Expiration 5M\n⏺ Entry at 00:30\n🟩 BUY\n\n🔽 Martingale levels \n1️⃣ level At 00:35\n2️⃣ level At 00:40\n3️⃣ level At 00:45"
+    },
+    {
+     "id": 27723,
+     "date_utc": 1795841774,
+     "reply_to": 27722,
+     "text": "✅WIN¹ ✅ - Victory in Martingale 1"
+    },
+    {
+     "id": 27724,
+     "date_utc": 1795841777,
+     "reply_to": null,
+     "text": "SESSION ONGOING IN THE MARATHON  CHANNEL \n\n🚀 Not in the  MARATHON TEAM yet?\n\nSend me a direct message, and I’ll help you get started. 😊\n\n📞 @Evelyntrades1"
+    },
+    {
+     "id": 27725,
+     "date_utc": 1795842899,
+     "reply_to": null,
+     "text": "💫 Your results on yesterday's trading are just pleasing! 💫\n\n🔥 You can see how you grow and apply all the knowledge in practice. \n\n💪 Success is not an accident, but the result of your work. Let's continue in the same vein! \n\n📈 For those who want more profitable trades, write to me in private and join the private channel! \n\nContacts ➡️ @Evelyntrades1"
+    },
+    {
+     "id": 27732,
+     "date_utc": 1795853900,
+     "reply_to": null,
+     "text": "📊 🇺🇸 USD/PHP 🇵🇭 OTC\n🕘 Expiration 5M\n⏺ Entry at 02:30\n🟩 BUY\n\n🔽 Martingale levels \n1️⃣ level At 02:35\n2️⃣ level At 02:40\n3️⃣ level At 02:45"
+    },
+    {
+     "id": 27733,
+     "date_utc": 1795853900,
+     "reply_to": null,
+     "text": "✅WIN⁰ ✅ - ✅ DIRECT WIN ✅"
+    },
+    {
+     "id": 27734,
+     "date_utc": 1795853972,
+     "reply_to": null,
+     "text": "🚀 Not in the PRIVATE CHANNEL yet?\n\nSend me a direct message, and I’ll help you get started. 😊\n\n📞 @Evelyntrades1"
+    },
+    {
+     "id": 27735,
+     "date_utc": 1795855485,
+     "reply_to": null,
+     "text": "📊 🇺🇸 USD/VND 🇻🇳 OTC\n🕘 Expiration 5M\n⏺ Entry at 04:30\n🟥 SELL\n\n🔽 Martingale levels \n1️⃣ level At 04:35\n2️⃣ level At 04:40\n3️⃣ level At 04:45"
+    },
+    {
+     "id": 27736,
+     "date_utc": 1795855485,
+     "reply_to": null,
+     "text": "✅WIN⁰ ✅ - ✅ DIRECT WIN ✅"
+    },
+    {
+     "id": 27737,
+     "date_utc": 1795855490,
+     "reply_to": null,
+     "text": "🚀 Not in the PRIVATE CHANNEL yet?\n\nSend me a direct message, and I’ll help you get started. 😊\n\n📞 @Evelyntrades1"
+    },
+    {
+     "id": 27738,
+     "date_utc": 1795860200,
+     "reply_to": null,
+     "text": "🌑 OVERNIGHT SESSION\n🛑 FINISHED\n\n💵 EARN $100! 💵\n\nJoin our monthly draw by sharing your results. The more you share, the better your chances to win! 🌟💰\n\n📎 @evelyntrades1"
+    },
+    {
+     "id": 27739,
+     "date_utc": 1795860200,
+     "reply_to": null,
+     "text": "🧾 REPORT\n🌑 OVERNIGHT SESSION\n🗓 Saturday, 28 November 2026.\n\n✅1 00:30 • 🇦🇺 AUD/CHF 🇨🇭 OTC • BUY\n✅1 01:30 • 🇺🇸 USD/PKR 🇵🇰 OTC • BUY\n✅0 02:30 • 🇺🇸 USD/PHP 🇵🇭 OTC • BUY\n✅ 03:30 • 🇦🇺 AUD/CAD 🇨🇦 OTC • BUY\n✅0 04:30 • 🇺🇸 USD/VND 🇻🇳 OTC • SELL\n\n✅ Wins 5️⃣ x 0️⃣ Losses ❌"
+    },
+    {
+     "id": 27741,
+     "date_utc": 1795861505,
+     "reply_to": null,
+     "text": "🌤 MORNING SESSION\n✅ STARTED\n\n\n🕘 Expiration 5M\n🌐 TIMEZONE (UTC-4) New York"
+    },
+    {
+     "id": 27743,
+     "date_utc": 1795861564,
+     "reply_to": null,
+     "text": "📊 🇳🇿 NZD/JPY 🇯🇵 OTC\n🕘 Expiration 5M\n⏺ Entry at 06:30\n🟩 BUY\n\n🔽 Martingale levels \n1️⃣ level At 06:35\n2️⃣ level At 06:40\n3️⃣ level At 06:45"
+    },
+    {
+     "id": 27744,
+     "date_utc": 1795862341,
+     "reply_to": null,
+     "text": "✅WIN⁰ ✅ - ✅ DIRECT WIN ✅"
+    },
+    {
+     "id": 27745,
+     "date_utc": 1795864819,
+     "reply_to": null,
+     "text": "📊 🇺🇸 USD/MYR 🇲🇾 OTC\n🕘 Expiration 5M\n⏺ Entry at 07:30\n🟩 BUY\n\n🔽 Martingale levels \n1️⃣ level At 07:35\n2️⃣ level At 07:40\n3️⃣ level At 07:45"
+    },
+    {
+     "id": 27746,
+     "date_utc": 1795866410,
+     "reply_to": null,
+     "text": "✅WIN² ✅ - Victory in Martingale 2"
+    },
+    {
+     "id": 27747,
+     "date_utc": 1795868959,
+     "reply_to": null,
+     "text": "📊 🇰🇪 KES/USD 🇺🇸 OTC\n🕘 Expiration 5M\n⏺ Entry at 08:30\n🟩 BUY\n\n🔽 Martingale levels \n1️⃣ level At 08:35\n2️⃣ level At 08:40\n3️⃣ level At 08:45"
+    },
+    {
+     "id": 27748,
+     "date_utc": 1795869399,
+     "reply_to": null,
+     "text": "✅WIN⁰ ✅ - ✅ DIRECT WIN ✅"
+    },
+    {
+     "id": 27749,
+     "date_utc": 1795869414,
+     "reply_to": null,
+     "text": "📢ATTENTION TEAM MEMBERS! 🚀📈\n\n🔥COPY TRADING IS CURRENTLY ONGOING IN THE MARATHON CHANNEL!💰\n\nInterested members should kindly reach out to @Evelyntrades1 for full information and guidance on how to get started.\n\n📩DM NOW FOR MORE DETAILS! ✅"
+    },
+    {
+     "id": 27750,
+     "date_utc": 1795872194,
+     "reply_to": null,
+     "text": "📊 🇺🇸 USD/CHF 🇨🇭 OTC\n🕘 Expiration 5M\n⏺ Entry at 09:30\n🟩 BUY\n\n🔽 Martingale levels \n1️⃣ level At 09:35\n2️⃣ level At 09:40\n3️⃣ level At 09:45"
+    },
+    {
+     "id": 27751,
+     "date_utc": 1795873020,
+     "reply_to": null,
+     "text": "✅WIN⁰ ✅ - ✅ DIRECT WIN ✅"
+    },
+    {
+     "id": 27752,
+     "date_utc": 1795876975,
+     "reply_to": null,
+     "text": "📊 🇬🇧 GBP/AUD 🇦🇺 OTC\n🕘 Expiration 5M\n⏺ Entry at 10:30\n🟩 BUY\n\n🔽 Martingale levels \n1️⃣ level At 10:35\n2️⃣ level At 10:40\n3️⃣ level At 10:45"
+    },
+    {
+     "id": 27753,
+     "date_utc": 1795876975,
+     "reply_to": 27752,
+     "text": "✅WIN¹ ✅ - Victory in Martingale 1"
+    },
+    {
+     "id": 27754,
+     "date_utc": 1795880967,
+     "reply_to": null,
+     "text": "🌤 MORNING SESSION\n🛑 FINISHED\n\n💵 EARN $100! 💵\n\nJoin our monthly draw by sharing your results. The more you share, the better your chances to win! 🌟💰\n\n📎 @Evelynsmart1"
+    },
+    {
+     "id": 27755,
+     "date_utc": 1795880977,
+     "reply_to": null,
+     "text": "🧾 REPORT\n🌤 MORNING SESSION\n🗓 Saturday, 28 November 2026.\n\n✅0 06:30 • 🇳🇿 NZD/JPY 🇯🇵 OTC • BUY\n✅2 07:30 • 🇺🇸 USD/MYR 🇲🇾 OTC • BUY\n✅0 08:30 • 🇰🇪 KES/USD 🇺🇸 OTC • BUY\n✅0 09:30 • 🇺🇸 USD/CHF 🇨🇭 OTC • BUY\n✅1 10:30 • 🇬🇧 GBP/AUD 🇦🇺 OTC • BUY\n\n✅ Wins 5️⃣ x 0️⃣ Losses ❌"
+    },
+    {
+     "id": 27757,
+     "date_utc": 1795880996,
+     "reply_to": null,
+     "text": "🚀 Team, let’s continue the session in the MARATHON channel. See you there! 💪📈"
+    },
+    {
+     "id": 27758,
+     "date_utc": 1795881010,
+     "reply_to": null,
+     "text": "📢ATTENTION TEAM MEMBERS! 🚀📈\n\n🔥COPY TRADING IS CURRENTLY ONGOING IN THE MARATHON CHANNEL!💰\n\nInterested members should kindly reach out to @Evelyntrades1 for full information and guidance on how to get started.\n\n📩DM NOW FOR MORE DETAILS! ✅"
+    }
+   ]
+  },
+  "-1002074799242": {
+   "label": "Lorenzo Free",
+   "title": "Lorenzo Free ®️",
+   "messages": [
+    {
+     "id": 138502,
+     "date_utc": 1794659128,
+     "reply_to": null,
+     "text": "❌ LOSS ❌ - Loss after all Martingale levels."
+    },
+    {
+     "id": 138569,
+     "date_utc": 1794702326,
+     "reply_to": null,
+     "text": "❌ LOSS ❌ - Loss after all Martingale levels."
+    },
+    {
+     "id": 138652,
+     "date_utc": 1794761157,
+     "reply_to": null,
+     "text": "❌"
+    },
+    {
+     "id": 139048,
+     "date_utc": 1795004726,
+     "reply_to": null,
+     "text": "❌ LOSS ❌ - Loss after all Martingale levels."
+    },
+    {
+     "id": 139193,
+     "date_utc": 1795105256,
+     "reply_to": null,
+     "text": "🇦🇺 AUD/USD 🇺🇸 OTC\n🕘 Expiration 5M\n⏺ Entry at 16:25\n🟩 BUY\n\n🔼 Martingale levels\n1️⃣ level at 16:30\n2️⃣ level at 16:35\n3️⃣ level at 16:40\n\n💥 GET THIS SIGNAL HERE!\n💰 HOW TO START?\n━━━━━━━━━━━━━━━━━\n✅ WIN¹ ✅ - Victory in Martingale 1."
+    },
+    {
+     "id": 139194,
+     "date_utc": 1795106145,
+     "reply_to": null,
+     "text": "✅ WIN¹ ✅ - Victory in Martingale 1."
+    },
+    {
+     "id": 139195,
+     "date_utc": 1795106270,
+     "reply_to": null,
+     "text": "🇺🇸 USD/CAD 🇨🇦 OTC\n🕘 Expiration 5M\n⏺ Entry at 16:40\n🟥 SELL\n\n🔽 Martingale levels\n1️⃣ level at 16:45\n2️⃣ level at 16:55\n3️⃣ level at 17:00\n\n💥 GET THIS SIGNAL HERE!\n💰 HOW TO START?\n\n✅ WIN¹ ✅ - Victory in Martingale 1."
+    },
+    {
+     "id": 139226,
+     "date_utc": 1795111886,
+     "reply_to": null,
+     "text": "⛔️ OPERATION CANCELLED (AUD/CHF) ⛔️"
+    },
+    {
+     "id": 139818,
+     "date_utc": 1795501525,
+     "reply_to": null,
+     "text": "❌ LOSS ❌ - Loss after all Martingale levels."
+    },
+    {
+     "id": 140361,
+     "date_utc": 1795842002,
+     "reply_to": null,
+     "text": "🌑  SESSION\n🛑 OVER\n\n🛑 THIS SESSION ENDED.\n✍🏻 Review your trades. Adjust your strategy.\n⏳ The next session is loading.\n\n💵 EARN $100! 💵\nJoin our monthly draw by sharing your results. The more you share, the better your chances to win! 🌟💰\n\n🏆 SHARE RESULTS HERE"
+    },
+    {
+     "id": 140363,
+     "date_utc": 1795842066,
+     "reply_to": null,
+     "text": "🧾 VIP SESSION REPORT 👑\n🌑  SESSION\n📅 Saturday, November 28, 2026\n#️⃣ #SESSIONREPORT\n\n✅³ 00:05 • 🇬🇧 GBP/JPY 🇯🇵 OTC • BUY\n✅¹ 00:35 • 🇳🇿 NZD/JPY 🇯🇵 OTC • BUY\n✅¹ 00:55 • 🇬🇧 GBP/USD 🇺🇸 OTC • BUY\n✅⁰ 01:15 • 🇬🇧 GBP/USD 🇺🇸 OTC • BUY\n✅³ 01:30 • 🇦🇺 AUD/CAD 🇨🇦 OTC • BUY\n✅⁰ 02:00 • 🇬🇧 GBP/USD 🇺🇸 OTC • BUY\n✅⁰ 02:15 • 🇬🇧 GBP/JPY 🇯🇵 OTC • SELL\n✅¹ 02:30 • 🇬🇧 GBP/USD 🇺🇸 OTC • BUY\n✅² 02:50 • 🇬🇧 GBP/USD 🇺🇸 OTC • BUY\n✅⁰ 03:15 • 🇪🇺 EUR/NZD 🇳🇿 OTC • BUY\n✅¹ 03:30 • 🇦🇺 AUD/JPY 🇯🇵 OTC • SELL\n✅¹ 03:50 • 🇦🇺 AUD/CHF 🇨🇭 OTC • BUY\n✅⁰ 04:10 • 🇦🇺 AUD/CHF 🇨🇭 OTC • SELL\n✅⁰ 04:25 • 🇬🇧 GBP/JPY 🇯🇵 OTC • BUY\n\n\n🎯 Accuracy: 100%\n✅ Wins 14 x 0 Losses ❌\n\n👑 THIS IS FULL SESSION REPORT FROM VIP CHANNEL, IF YOU WANT TO KNOW MORE, CLICK BELOW."
+    },
+    {
+     "id": 140365,
+     "date_utc": 1795842245,
+     "reply_to": null,
+     "text": "⏰ Set Your Alarms!\n\n☕  SESSION\n🟢 START TIME: 06:00 (UTC+0)\n⏳ Duration: 4h30min\n\n🌐 TIME ZONES BY COUNTRY: ⬇️\n🇺🇸 USA (East): 02:00 (UTC-4)\n🇧🇷 Brazil (Brasilia): 03:00 (UTC-3)\n🇬🇧 UK (London): 07:00 (UTC+1)\n🇵🇹 Portugal (Lisbon): 07:00 (UTC+1)\n🇩🇪 Germany (Berlin): 08:00 (UTC+2)\n🇦🇪 UAE (Dubai): 10:00 (UTC+4)\n🇮🇳 India (Mumbai): 11:30 (UTC+5:30)\n🇦🇺 Australia (Sydney): 17:00 (UTC+11)\n\n📌 We will send ONE FREE HIGH-QUALITY signal!\n📢 Stay tuned and get ready! 🚀"
+    },
+    {
+     "id": 140367,
+     "date_utc": 1795842300,
+     "reply_to": null,
+     "text": "⏰ IMPORTANT UPDATE\n\nFrom now on, the channel will follow UTC+0 time 🌍\n\n🔴 Live: 20:15 (UTC-0)\n\n✅ Everything stays at the same time as always, we're just showing it in UTC-0 now.\n\n👉 Check the difference between your local time and UTC-0 so you don't miss any live or session!\n\nStay tuned, there's a lot of good stuff coming 🚀"
+    },
+    {
+     "id": 140368,
+     "date_utc": 1795842912,
+     "reply_to": null,
+     "text": "$150 → $452 📈💎\n\nBeautiful results from a journey built on strategy, patience and discipline! 🚀\n\nOne of our traders achieved an impressive progression by following the signals, respecting the strategy and staying focused on each opportunity. 🎯\n\nInside the VIP, we focus on smart entries, proper risk management and consistent execution. 🧠🔥\n\nNo need to rush. Trust the process, stay disciplined and keep improving.\n\nFrom $150 to $452. What a result! 💰🏆\n\nThanks for the trust 🛡\n\n💵 WANT TO DO THE SAME? 💵\n❓ HOW TO START ❓"
+    },
+    {
+     "id": 140370,
+     "date_utc": 1795843680,
+     "reply_to": null,
+     "text": "❗ ATTENTION ❗\n⚠️ MANDATORY READING\n\n🔽 If you're new here and feeling lost, don't worry! It's easy to start earning with us. Just follow these two simple steps:\n\n1️⃣ 💻 CREATE ACCOUNT HERE 👈\nℹ️ Quickly open your trading account with the best broker and receive $50,000 in complimentary funds to test our operations with ZERO FINANCIAL RISK.\n\n2️⃣📕 INSTRUCTIONS HERE 👈\nℹ️ Watch our tutorial video to learn how to deposit funds and participate in our trading sessions."
+    },
+    {
+     "id": 140372,
+     "date_utc": 1795843808,
+     "reply_to": null,
+     "text": "☕ SESSION\n🗄️ STARTING IN 30 MINUTES\n⏺️ GET READY!\n\n🔴 ANALYZING THE MARKET 💬\n\n⚠️ What you need to do:\n\n1️⃣ If you don't yet have a broker account: Quickly register through the link below:  \n💻 CREATE ACCOUNT HERE  👈\n\n2️⃣ If you already have an account: Access your broker via the link below and be ready to act.\n📲 OPEN BROKER HERE  👈\n\nℹ️ Want more signals? High accuracy? Apply for vip below:\n🚀 APPLY FOR VIP HERE  👈\n\n🙏 We thank you for your attention and wish you success in your operations."
+    },
+    {
+     "id": 140373,
+     "date_utc": 1795843810,
+     "reply_to": 140372,
+     "text": "Percy here, massive shoutout to Lorenzo for that solid work earlier my guys. \n\nim jumping on the charts and our session goes live in 30 minutes, make sure your broker is ready. \n\ntap the 🚀 APPLY FOR VIP button on the message right above if u want the full session access today."
+    },
+    {
+     "id": 140375,
+     "date_utc": 1795844107,
+     "reply_to": null,
+     "text": "👆 WATCH THIS VIDEO 👆\n‼️ THIS IS MANDATORY ‼️\n\n⚠️ Do not trade before understanding the mechanics. This video is your execution manual. Study it. Apply it.\n\n❓ Any questions? The market feeds on your lack of clarity.\n\n👇 We want you certain. 👇"
+    },
+    {
+     "id": 140377,
+     "date_utc": 1795844711,
+     "reply_to": null,
+     "text": "The charts are ready for a new session, but your preparation must come first. Start by identifying the areas where price has accumulated strength, observe the reaction around previous highs and lows, and pay attention to whether the current movement has real momentum behind it. 📊 A clear reading gives you a stronger foundation for every decision.\n\nDon’t let the excitement of a new trading day turn into unnecessary entries. Wait for the right moment, confirm your setup and establish your risk before executing. Your objective is not to catch every movement, but to recognize the opportunities that fit your strategy. 🎯"
+    },
+    {
+     "id": 140379,
+     "date_utc": 1795845540,
+     "reply_to": null,
+     "text": "☕  SESSION\n🟢 STARTED\n\n⬇️ ENGAGEMENT RULES:\n⏱️ Expiration 5M\n🌐 TIMEZONE (UTC+0) UTC\n\n⚠️ ONLY 1 FREE SIGNAL. GET READY!"
+    },
+    {
+     "id": 140380,
+     "date_utc": 1795845542,
+     "reply_to": 140379,
+     "text": "Percy here, we are officially LIVE right now my guys. \n\nnew traders hit demo first to practice, only risk real money when your execution is totally dialed in. check How To Start if you need setup steps or hit Speak With Me if you need help.\n\nonly 1 free signal dropping, tap the 🚀 JOIN VIP HERE button on the message right above to get full access, lets get it."
+    },
+    {
+     "id": 140381,
+     "date_utc": 1795845600,
+     "reply_to": null,
+     "text": "🇺🇸 USD/JPY 🇯🇵 OTC\n🕘 Expiration 5M\n⏺ Entry at 06:05\n🟩 BUY\n\n🔼 Martingale levels\n1️⃣ level at 06:10\n2️⃣ level at 06:15\n3️⃣ level at 06:20\n\n💥 GET THIS SIGNAL HERE!\n💰 HOW TO START?"
+    },
+    {
+     "id": 140382,
+     "date_utc": 1795846523,
+     "reply_to": null,
+     "text": "✅ WIN¹ ✅ - Victory in Martingale 1."
+    },
+    {
+     "id": 140384,
+     "date_utc": 1795846859,
+     "reply_to": null,
+     "text": "🔥 THE PROOF YOU ASKED FOR 🔥\n\n🎥 WATCH THE VIDEOS RIGHT ABOVE 👆\nReal VIP members, telling you what they achieved with Lorenzo.\n\n💰 People who started from zero and now trade every single day.\n📈 People who recovered what they lost, and went way beyond.\n🏆 People who changed their lives with the signals and copytrading.\n🤝 People with Lorenzo answering directly, side by side.\n\n⚡ These are not actors.\nThey stopped watching the profit pass by and went after their own.\n\n🚫 While you read this, they are trading.\n✅ The difference? They took the step. You still haven't.\n\n👇 NOW IT'S YOUR TURN 👇\n\n💎 I WANT MY VIP ACCESS\n📲 SPEAK WITH LORENZO\n✅ REGISTER & ACTIVATE BONUS"
+    },
+    {
+     "id": 140390,
+     "date_utc": 1795847132,
+     "reply_to": null,
+     "text": "🚀 STILL ON FREE?\n💎 HERE'S WHAT VIP MEMBERS HAVE\n  🔗 CopyTrading — Copy automatically Lorenzo's ACCOUNT. \n🎯 99% accuracy on signals.\n📊 100+ signals per day (free sees only a sample)\n🌐 Non-stop sessions — weekends included.\n🤝 Priority support — talk to Lorenzo directly.\n💸 Up to 100% deposit bonus.\n🔓 All OTC pairs unlocked.\n👥 Exclusive trader community.\n🔴 Three Live sessions per week. (free only one live peer week)\n🧠 The gap between watching profits and earning them is one decision.\n🔥 Don't waste another session on the sidelines.\n\n👇 CLAIM YOUR VIP ACCESS NOW 👇\n📲 SPEAK WITH LORENZO\n✅ REGISTER & ACTIVATE BONUS"
+    },
+    {
+     "id": 140392,
+     "date_utc": 1795848333,
+     "reply_to": null,
+     "text": "🚨 10 WINNERS EVERY SUNDAY\nHow it works:\n1️⃣ Tap the button below\n2️⃣ Make a deposit of at least $50\n3️⃣ Send your receipt to support\n4️⃣ You get FREE VIP access + your ticket numbers 🎟\n\nEvery $50 = 1 ticket\n$50 = 1 ticket · $100 = 2 tickets · $500 = 10 tickets\nMore tickets = more chances to win. No limit.\n\n👑 Already VIP? Just make a new deposit to get your tickets.🔴 On Sunday, after the live, we draw 10 ticket numbers. If one is yours, you win."
+    },
+    {
+     "id": 140394,
+     "date_utc": 1795863604,
+     "reply_to": null,
+     "text": "☕  SESSION\n🛑 OVER\n\n🛑 THIS SESSION ENDED.\n✍🏻 Review your trades. Adjust your strategy.\n⏳ The next session is loading.\n\n💵 EARN $100! 💵\nJoin our monthly draw by sharing your results. The more you share, the better your chances to win! 🌟💰\n\n🏆 SHARE RESULTS HERE"
+    },
+    {
+     "id": 140396,
+     "date_utc": 1795863667,
+     "reply_to": null,
+     "text": "🧾 VIP SESSION REPORT 👑\n☕  SESSION\n📅 Saturday, November 28, 2026\n#️⃣ #SESSIONREPORT\n\n✅¹ 06:05 • 🇺🇸 USD/JPY 🇯🇵 OTC • BUY\n❌³ 06:25 • 🇦🇺 AUD/JPY 🇯🇵 OTC • BUY\n✅⁰ 06:55 • 🇨🇦 CAD/CHF 🇨🇭 OTC • SELL\n✅⁰ 07:10 • 🇦🇺 AUD/JPY 🇯🇵 OTC • SELL\n❌³ 07:25 • 🇦🇺 AUD/CAD 🇨🇦 OTC • BUY\n✅⁰ 07:55 • 🇦🇺 AUD/CAD 🇨🇦 OTC • BUY\n✅² 08:10 • 🇬🇧 GBP/USD 🇺🇸 OTC • BUY\n✅⁰ 08:35 • 🇦🇺 AUD/JPY 🇯🇵 OTC • SELL\n✅⁰ 08:50 • 🇦🇺 AUD/USD 🇺🇸 OTC • BUY\n✅⁰ 09:05 • 🇬🇧 GBP/AUD 🇦🇺 OTC • BUY\n❌³ 09:20 • 🇺🇸 USD/CHF 🇨🇭 OTC • SELL\n⚠️ 09:50 • 🇪🇺 EUR/GBP 🇬🇧 OTC • BUY (skip)\n✅¹ 10:05 • 🇬🇧 GBP/USD 🇺🇸 OTC • BUY\n✅⁰ 10:25 • 🇦🇺 AUD/JPY 🇯🇵 OTC • SELL\n\n\n🎯 Accuracy: 77%\n✅ Wins 10 x 3 Losses ❌\n\n👑 THIS IS FULL SESSION REPORT FROM VIP CHANNEL, IF YOU WANT TO KNOW MORE, CLICK BELOW."
+    },
+    {
+     "id": 140398,
+     "date_utc": 1795863842,
+     "reply_to": null,
+     "text": "⏰ Set Your Alarms!\n\n☀️  SESSION\n🟢 START TIME: 12:00 (UTC+0)\n⏳ Duration: 4h30min\n\n🌐 TIME ZONES BY COUNTRY: ⬇️\n🇺🇸 USA (East): 08:00 (UTC-4)\n🇧🇷 Brazil (Brasilia): 09:00 (UTC-3)\n🇬🇧 UK (London): 13:00 (UTC+1)\n🇵🇹 Portugal (Lisbon): 13:00 (UTC+1)\n🇩🇪 Germany (Berlin): 14:00 (UTC+2)\n🇦🇪 UAE (Dubai): 16:00 (UTC+4)\n🇮🇳 India (Mumbai): 17:30 (UTC+5:30)\n🇦🇺 Australia (Sydney): 23:00 (UTC+11)\n\n📌 We will send ONE FREE HIGH-QUALITY signal!\n📢 Stay tuned and get ready! 🚀"
+    },
+    {
+     "id": 140399,
+     "date_utc": 1795863845,
+     "reply_to": 140398,
+     "text": "huge respect to Percy for running a solid session earlier family, love that energy\n\nwe are up next at 12:00 UTC so make sure your alarms are set and ready to roll\n\ngonna analyze the charts before we jump in, keep your alerts turned on guys."
+    },
+    {
+     "id": 140400,
+     "date_utc": 1795863900,
+     "reply_to": null,
+     "text": "⏰ IMPORTANT UPDATE\n\nFrom now on, the channel will follow UTC+0 time 🌍\n\n🔴 Live: 20:15 (UTC-0)\n\n✅ Everything stays at the same time as always, we're just showing it in UTC-0 now.\n\n👉 Check the difference between your local time and UTC-0 so you don't miss any live or session!\n\nStay tuned, there's a lot of good stuff coming 🚀"
+    },
+    {
+     "id": 140401,
+     "date_utc": 1795864510,
+     "reply_to": null,
+     "text": "$150 → $452 📈💎\n\nBeautiful results from a journey built on strategy, patience and discipline! 🚀\n\nOne of our traders achieved an impressive progression by following the signals, respecting the strategy and staying focused on each opportunity. 🎯\n\nInside the VIP, we focus on smart entries, proper risk management and consistent execution. 🧠🔥\n\nNo need to rush. Trust the process, stay disciplined and keep improving.\n\nFrom $150 to $452. What a result! 💰🏆\n\nThanks for the trust 🛡\n\n💵 WANT TO DO THE SAME? 💵\n❓ HOW TO START ❓"
+    },
+    {
+     "id": 140403,
+     "date_utc": 1795865280,
+     "reply_to": null,
+     "text": "❗ ATTENTION ❗\n⚠️ MANDATORY READING\n\n🔽 If you're new here and feeling lost, don't worry! It's easy to start earning with us. Just follow these two simple steps:\n\n1️⃣ 💻 CREATE ACCOUNT HERE 👈\nℹ️ Quickly open your trading account with the best broker and receive $50,000 in complimentary funds to test our operations with ZERO FINANCIAL RISK.\n\n2️⃣📕 INSTRUCTIONS HERE 👈\nℹ️ Watch our tutorial video to learn how to deposit funds and participate in our trading sessions."
+    },
+    {
+     "id": 140405,
+     "date_utc": 1795865413,
+     "reply_to": null,
+     "text": "☀️ SESSION\n🗄️ STARTING IN 30 MINUTES\n⏺️ GET READY!\n\n🔴 ANALYZING THE MARKET 💬\n\n⚠️ What you need to do:\n\n1️⃣ If you don't yet have a broker account: Quickly register through the link below:  \n💻 CREATE ACCOUNT HERE  👈\n\n2️⃣ If you already have an account: Access your broker via the link below and be ready to act.\n📲 OPEN BROKER HERE  👈\n\nℹ️ Want more signals? High accuracy? Apply for vip below:\n🚀 APPLY FOR VIP HERE  👈\n\n🙏 We thank you for your attention and wish you success in your operations."
+    },
+    {
+     "id": 140406,
+     "date_utc": 1795865419,
+     "reply_to": 140405,
+     "text": "huge shoutout to PERCY for that solid session earlier, legend work\n\nim stepping in next and our session goes live in 30 mins, get logged into pocket option now and keep alerts on\n\nif u want more setups tap the 🚀 APPLY FOR VIP button on the message right above, see u on the charts."
+    },
+    {
+     "id": 140408,
+     "date_utc": 1795865706,
+     "reply_to": null,
+     "text": "👆 WATCH THIS VIDEO 👆\n‼️ THIS IS MANDATORY ‼️\n\n⚠️ Do not trade before understanding the mechanics. This video is your execution manual. Study it. Apply it.\n\n❓ Any questions? The market feeds on your lack of clarity.\n\n👇 We want you certain. 👇"
+    },
+    {
+     "id": 140409,
+     "date_utc": 1795865709,
+     "reply_to": 140408,
+     "text": "Watch the video above before you take another trade family, it is mandatory. \n\nIf anything is unclear do not guess, tap the 📞 HELP CENTER or ✅ VIP SUPPORT button on the message right above and ask us. \n\nmaster the mechanics first then we trade."
+    },
+    {
+     "id": 140410,
+     "date_utc": 1795866308,
+     "reply_to": null,
+     "text": "The afternoon can reveal important changes in market behavior. Watch how price reacts after reaching key levels, whether buyers or sellers are losing strength and if the current structure remains valid. These observations help you avoid reacting blindly to sudden movements. 🔬\n\nKeep your focus on execution quality. Don’t increase your risk to compensate for a difficult result, and don’t become careless after a successful operation. Every new entry requires fresh analysis and the same level of responsibility. 🛡️"
+    },
+    {
+     "id": 140412,
+     "date_utc": 1795867140,
+     "reply_to": null,
+     "text": "☀️  SESSION\n🟢 STARTED\n\n⬇️ ENGAGEMENT RULES:\n⏱️ Expiration 5M\n🌐 TIMEZONE (UTC+0) UTC\n\n⚠️ ONLY 1 FREE SIGNAL. GET READY!"
+    },
+    {
+     "id": 140413,
+     "date_utc": 1795867143,
+     "reply_to": 140412,
+     "text": "Lorenzo here and we are officially live right now family. If you're new test this first one on a demo balance till you feel fully ready, only fund real money when you got that confidence. \n\nCheck How To Start if you need the setup steps or message me on Speak With Me, and tap 🚀 JOIN VIP HERE right above if you want full access. Keep alerts on signal dropping in a sec."
+    },
+    {
+     "id": 140414,
+     "date_utc": 1795867200,
+     "reply_to": null,
+     "text": "🇺🇸 USD/CAD 🇨🇦 OTC\n🕘 Expiration 5M\n⏺ Entry at 12:05\n🟥 SELL\n\n🔽 Martingale levels\n1️⃣ level at 12:10\n2️⃣ level at 12:15\n3️⃣ level at 12:20\n\n💥 GET THIS SIGNAL HERE!\n💰 HOW TO START?"
+    },
+    {
+     "id": 140415,
+     "date_utc": 1795867203,
+     "reply_to": 140414,
+     "text": "get ready family, we sell in 5 minutes\n\n🇺🇸 USD/CAD 🇨🇦 OTC\nexpiration: 5M\nentry: 12:05\ndirection: SELL 🟥\n\nmartingale levels:\n1️⃣ 12:10\n2️⃣ 12:15\n3️⃣ 12:20\n\nkeep alerts on and prep your charts now."
+    },
+    {
+     "id": 140416,
+     "date_utc": 1795868424,
+     "reply_to": null,
+     "text": "✅ WIN² ✅ - Victory in Martingale 2."
+    },
+    {
+     "id": 140417,
+     "date_utc": 1795868426,
+     "reply_to": 140416,
+     "text": "boom, locked it in on MT2! that is how we secure it family\n\ntap the ✅ WANT MORE SIGNALS? button on the message right above if you want the next setups."
+    },
+    {
+     "id": 140418,
+     "date_utc": 1795868754,
+     "reply_to": null,
+     "text": "🔥 THE PROOF YOU ASKED FOR 🔥\n\n🎥 WATCH THE VIDEOS RIGHT ABOVE 👆\nReal VIP members, telling you what they achieved with Lorenzo.\n\n💰 People who started from zero and now trade every single day.\n📈 People who recovered what they lost, and went way beyond.\n🏆 People who changed their lives with the signals and copytrading.\n🤝 People with Lorenzo answering directly, side by side.\n\n⚡ These are not actors.\nThey stopped watching the profit pass by and went after their own.\n\n🚫 While you read this, they are trading.\n✅ The difference? They took the step. You still haven't.\n\n👇 NOW IT'S YOUR TURN 👇\n\n💎 I WANT MY VIP ACCESS\n📲 SPEAK WITH LORENZO\n✅ REGISTER & ACTIVATE BONUS"
+    },
+    {
+     "id": 140423,
+     "date_utc": 1795869029,
+     "reply_to": null,
+     "text": "🚀 STILL ON FREE?\n💎 HERE'S WHAT VIP MEMBERS HAVE\n  🔗 CopyTrading — Copy automatically Lorenzo's ACCOUNT. \n🎯 99% accuracy on signals.\n📊 100+ signals per day (free sees only a sample)\n🌐 Non-stop sessions — weekends included.\n🤝 Priority support — talk to Lorenzo directly.\n💸 Up to 100% deposit bonus.\n🔓 All OTC pairs unlocked.\n👥 Exclusive trader community.\n🔴 Three Live sessions per week. (free only one live peer week)\n🧠 The gap between watching profits and earning them is one decision.\n🔥 Don't waste another session on the sidelines.\n\n👇 CLAIM YOUR VIP ACCESS NOW 👇\n📲 SPEAK WITH LORENZO\n✅ REGISTER & ACTIVATE BONUS"
+    },
+    {
+     "id": 140425,
+     "date_utc": 1795870230,
+     "reply_to": null,
+     "text": "🚨 10 WINNERS EVERY SUNDAY\nHow it works:\n1️⃣ Tap the button below\n2️⃣ Make a deposit of at least $50\n3️⃣ Send your receipt to support\n4️⃣ You get FREE VIP access + your ticket numbers 🎟\n\nEvery $50 = 1 ticket\n$50 = 1 ticket · $100 = 2 tickets · $500 = 10 tickets\nMore tickets = more chances to win. No limit.\n\n👑 Already VIP? Just make a new deposit to get your tickets.🔴 On Sunday, after the live, we draw 10 ticket numbers. If one is yours, you win."
+    },
+    {
+     "id": 140428,
+     "date_utc": 1795885204,
+     "reply_to": null,
+     "text": "☀️  SESSION\n🛑 OVER\n\n🛑 THIS SESSION ENDED.\n✍🏻 Review your trades. Adjust your strategy.\n⏳ The next session is loading.\n\n💵 EARN $100! 💵\nJoin our monthly draw by sharing your results. The more you share, the better your chances to win! 🌟💰\n\n🏆 SHARE RESULTS HERE"
+    },
+    {
+     "id": 140430,
+     "date_utc": 1795885265,
+     "reply_to": null,
+     "text": "🧾 VIP SESSION REPORT 👑\n☀️  SESSION\n📅 Saturday, November 28, 2026\n#️⃣ #SESSIONREPORT\n\n✅² 12:05 • 🇺🇸 USD/CAD 🇨🇦 OTC • SELL\n✅¹ 12:30 • 🇺🇸 USD/CAD 🇨🇦 OTC • BUY\n✅¹ 12:50 • 🇦🇺 AUD/CHF 🇨🇭 OTC • SELL\n✅³ 13:10 • 🇺🇸 USD/CHF 🇨🇭 OTC • SELL\n✅¹ 13:40 • 🇦🇺 AUD/CAD 🇨🇦 OTC • BUY\n✅³ 14:00 • 🇬🇧 GBP/USD 🇺🇸 OTC • SELL\n✅⁰ 14:30 • 🇪🇺 EUR/JPY 🇯🇵 OTC • SELL\n✅⁰ 14:45 • 🇦🇺 AUD/JPY 🇯🇵 OTC • BUY\n✅¹ 15:00 • 🇦🇺 AUD/JPY 🇯🇵 OTC • SELL\n✅⁰ 15:20 • 🇺🇸 USD/CHF 🇨🇭 OTC • BUY\n✅² 15:35 • 🇦🇺 AUD/CHF 🇨🇭 OTC • BUY\n✅⁰ 16:00 • 🇪🇺 EUR/USD 🇺🇸 OTC • SELL\n✅⁰ 16:15 • 🇦🇺 AUD/CAD 🇨🇦 OTC • SELL\n✅¹ 16:30 • 🇪🇺 EUR/NZD 🇳🇿 OTC • SELL\n\n\n🎯 Accuracy: 100%\n✅ Wins 14 x 0 Losses ❌\n\n👑 THIS IS FULL SESSION REPORT FROM VIP CHANNEL, IF YOU WANT TO KNOW MORE, CLICK BELOW."
+    }
+   ]
+  }
+ }
+}
