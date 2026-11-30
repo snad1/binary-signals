@@ -106,6 +106,8 @@ def channels(cfg):
             "max_mg": int(c.get("max_mg") if c.get("max_mg") is not None else p.get("max_mg_steps", 3)),
             "unmarked_otc": c.get("unmarked_otc", "never"),
             "templates": c.get("templates") or [],
+            "format": c.get("format") or "",
+            "incoming_only": bool(c.get("incoming_only")),
         })
     return out
 
@@ -128,6 +130,7 @@ def parser_cfg(cfg, chat_id=None):
         p["max_mg_steps"] = c["max_mg"]
         p["unmarked_otc"] = c["unmarked_otc"]
         p["templates"] = list(c["templates"]) + list(p.get("templates") or [])
+        p["format"] = c["format"]
     return p
 
 

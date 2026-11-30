@@ -35,7 +35,7 @@ def U(y, mo, d, h, mi):
 # ---------------- config ----------------
 def test_channels_config_has_four_with_settings():
     ch = {c["chat_id"]: c for c in channels(CFG)}
-    assert set(ch) == {TYL, MAGIC, SMART, LOREN}
+    assert set(ch) == {TYL, MAGIC, SMART, LOREN, "1385109737"}
     assert ch[MAGIC]["tz"] == "UTC-3" and ch[MAGIC]["max_mg"] == 2 and ch[MAGIC]["unmarked_otc"] == "weekend"
     assert ch[LOREN]["tz"] == "UTC+0" and ch[TYL]["tz"] == "UTC-4" and ch[SMART]["max_mg"] == 3
     assert parser_cfg(CFG, MAGIC)["default_tz"] == "UTC-3" and parser_cfg(CFG, "999")["default_tz"] == CFG["parser"]["default_tz"]

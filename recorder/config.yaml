@@ -40,6 +40,14 @@ channels:
     expiry_s: 300
     max_mg: 3
     unmarked_otc: never
+  - id: 1385109737        # a bot chat (user id), not a channel: Pocket Option's official signal bot
+    label: "PocketSignals"
+    tz: "UTC+0"
+    expiry_s: 300         # 'Expiration: M5'
+    max_mg: 0             # the bot gives no martingale steps and posts no results
+    unmarked_otc: never   # writes '_otc' on OTC assets
+    format: po_signal_bot # 'SIGNAL ⬇ / Asset: X_otc / Payout / Accuracy / Expiration: M5', no entry time
+    incoming_only: true   # the chat also holds Snad's own /start and settings commands
 
 paths:
   db: /opt/binary-signals/data/signals.db

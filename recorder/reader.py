@@ -92,8 +92,12 @@ async def main_async(args, cfg):
         log.info("reading channel %s [%s] (id %s, tz %s, max MG %s)", getattr(ent, "title", "?"), c["label"],
                  c["chat_id"], c["tz"], c["max_mg"])
     labels = {c["chat_id"]: c["label"] for _, c in resolved}
+    # Bot chats also hold Snad's own commands (/start, settings); only the bot's messages are signals.
+    incoming_only = {c["chat_id"] for _, c in resolved if c.get("incoming_only")}
 
     def store(m, chat_id, edited=False):
+        if chat_id in incoming_only and getattr(m, "out", False):
+            return None
         reply = m.reply_to.reply_to_msg_id if getattr(m, "reply_to", None) else None
         return pipeline.ingest(con, ev, cfg, chat_id, m.id, _ts(m.date), m.message or "",
                                reply_to=reply, edit_utc=_ts(m.edit_date) if edited else None)
