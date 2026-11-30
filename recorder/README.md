@@ -26,6 +26,7 @@ treat pairs written without "OTC"), optional `templates`. Without `channels:` th
 | Magic Trader (-1001940077808) | `GBP/CAD; 01:30; PUT 🟥 / 🕐 TIME TO 01:35 / 1st GALE.. 2nd GALE..`, never writes OTC | UTC-3 | 5m | 2 | `DIRECT WIN ✅`, `WIN WITH GALE ✅` (level not said → `G`), `❌ Folks/Guys…` = loss |
 | Evelyn Smart Trades (-1003180705668) | same card as TYL (re-posts private-club signals, mostly late) | UTC-4 | 5m | 3 | `✅WIN⁰..³`, rare `❌ LOSS` |
 | Lorenzo Free (-1002074799242) | card like TYL without 📊, 1 free signal per session (~5/day), + a "get ready" reply re-stating it (deduped) | UTC+0 | 5m | 3 | `✅ WIN ✅ - Direct victory.`, `✅ WIN¹..³`, `❌ LOSS ❌`, `⛔️ OPERATION CANCELLED` |
+| PocketSignals (bot chat, user 1385109737) | `SIGNAL ⬇ / Asset: YERUSD_otc / Payout: 85% / Accuracy: 86% / Expiration: M5`, no entry time: entry = next 5-minute mark after the post (Snad's rule); config `format: po_signal_bot`, `incoming_only: true` (Snad's own /start and settings messages in the chat are skipped) | UTC+0 | 5m | 0 | none posted (outcomes only from the demo bot or prices) |
 
 Parser rules added for these: report posts (`REPORT`) are summaries, never signals; result posts must be
 short (≤ 60 chars); a same-channel signal re-stated (same asset/direction/entry) is stored once; a result
