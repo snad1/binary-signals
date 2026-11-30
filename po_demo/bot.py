@@ -177,8 +177,17 @@ class Bot:
                         self._end(lid, "too_costly", 0.0,
                                   note=f"full ladder at {pct}% costs {cost:.2f} > {cfg.max_ladder_cost:.2f}")
                         return
+                if not first:
+                    # Snad 2026-11-30: a running ladder always places its next level, whatever the payout now is.
+                    # Only an unknown payout waits (a few seconds) for the next asset update.
+                    for _ in range(cfg.payout_wait_s):
+                        if pct is not None:
+                            break
+                        await asyncio.sleep(1)
+                        pct = self.c.payout(asset)
+                floor = cfg.min_payout_pct if first else cfg.min_running_payout_pct
                 try:
-                    r = mg.ratio_from_pct(pct, cfg.min_payout_pct)
+                    r = mg.ratio_from_pct(pct, floor)
                 except mg.PayoutError as e:
                     raise LadderAbort(str(e)) from None
                 stake_exact = cfg.base_stake if level == 0 else mg.next_stake_exact(lost_exact, cfg.base_stake, r)

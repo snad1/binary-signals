@@ -224,3 +224,28 @@ def test_late_call_skipped_and_timeless_source_uses_next_mark(settings, guard):
     assert st == ("late", "late", "scheduled", "scheduled")
     assert bot.s.ladder(bot.s.signal(3)["ladder_id"])["aligned_entry_utc"] == T0 + 300
     assert bot.s.ladder(bot.s.signal(4)["ladder_id"])["aligned_entry_utc"] == T0 + 900   # stated time kept
+
+
+def test_running_ladder_places_next_level_at_low_payout(settings, guard):
+    # 2026-11-30 NZDUSD_otc: L0 and L1 lost at 80%, then the payout fell to 55% and the ladder was aborted
+    # at -3.52. Snad: always trade the next gale. Level 2 is sized from the 55% so a win still recovers all.
+    pays = iter([80, 80, 55, 55])
+
+    def prep(bot):
+        bot.c.payout = lambda asset: next(pays, 55)
+        bot.cfg.max_ladder_cost = 100000   # Snad's live config: no cost cap
+    server = FakePOServer(results=["loss", "loss", "win"], payout=80)
+    _, _, lad, orders = run(_run_one(settings, guard, server, prep=prep))
+    assert [o["level"] for o in orders] == [0, 1, 2]
+    assert orders[2]["stake"] == mg.round_cents((1.0 + 2.25 + 0.55) / 0.55)
+    assert lad["status"] == "won" and lad["final_level"] == 2
+
+
+def test_running_ladder_waits_for_unknown_payout(settings, guard):
+    seq = iter([85, None, None, 85])
+
+    def prep(bot):
+        bot.c.payout = lambda asset: next(seq, 85)
+    server = FakePOServer(results=["loss", "win"])
+    _, _, lad, orders = run(_run_one(settings, guard, server, prep=prep))
+    assert [o["level"] for o in orders] == [0, 1] and lad["status"] == "won"

@@ -57,9 +57,12 @@ class Settings:
     max_level: int = 7
     min_payout_pct: float = 60.0
     # Snad 2026-11-30: a new ladder only starts when the asset pays at least this much and a full loss at that
-    # payout would cost no more than max_ladder_cost. min_payout_pct stays the floor for levels already running,
-    # so a payout dip mid-ladder does not abandon the losses it is trying to recover.
+    # payout would cost no more than max_ladder_cost.
     min_entry_payout_pct: float = 80.0
+    # Snad 2026-11-30: never stop a running ladder over payout; the next level is sized from the payout it gets
+    # (stake = (losses so far + base x payout) / payout), so any payout above this still recovers every loss.
+    min_running_payout_pct: float = 1.0
+    payout_wait_s: int = 15
     max_ladder_cost: float = 500.0
     exposure_cap: float = 500.0
     poll_s: float = 5.0
@@ -85,11 +88,12 @@ class Settings:
         return os.path.join(self.data_dir, "HALT")
 
     def apply(self, cfg):
-        """Apply a config dict (keys: channels, exposure_cap, min_entry_payout_pct, max_ladder_cost, signals_db).
+        """Apply a config dict (keys: channels, exposure_cap, min_entry_payout_pct, max_ladder_cost,
+        min_running_payout_pct, signals_db).
         Demo hosts are not configurable."""
         if cfg.get("channels"):
             self.channels = normalize_channels(cfg["channels"])
-        for key in ("exposure_cap", "min_entry_payout_pct", "max_ladder_cost"):
+        for key in ("exposure_cap", "min_entry_payout_pct", "max_ladder_cost", "min_running_payout_pct"):
             if cfg.get(key) is not None:
                 setattr(self, key, float(cfg[key]))
         if cfg.get("signals_db"):
