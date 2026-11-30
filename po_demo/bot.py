@@ -143,8 +143,8 @@ class Bot:
             await self.clock.sleep_until(L["aligned_entry_utc"])
             self.s.set_ladder(lid, status="running", started_utc=self.clock.now())
             while level <= cfg.max_level:
-                if level > 0 or attempt > 0:
-                    await self.clock.sleep_until(mg.next_boundary(self.clock.now(), cfg.boundary_s, cfg.min_lead_s))
+                # Snad's rule: only the first order waits for a 5-minute mark; after a loss or tie the
+                # next level goes straight in as soon as the result is known (about 1 s after the mark).
                 if not await self.c.wait_ready(cfg.ready_timeout_s):
                     raise LadderAbort("no demo-verified connection")
                 first = level == 0 and attempt == 0

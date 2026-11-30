@@ -35,11 +35,12 @@ def test_win_at_level_0_on_next_boundary(settings, guard):
     assert sent["time"] == 300 and sent["amount"] == 1.0
 
 
-def test_win_at_level_2_each_level_on_following_boundary(settings, guard):
+def test_win_at_level_2_next_level_right_after_result(settings, guard):
     server = FakePOServer(results=["loss", "loss", "win"])
     _, _, lad, orders = run(_run_one(settings, guard, server))
     assert [o["stake"] for o in orders] == [1.0, 2.18, 4.74]
-    assert [o["open_utc"] for o in orders] == [T0 + 300, T0 + 600, T0 + 900]
+    # Snad: first order on the 5-minute mark, each later level as soon as the result is in (~1 s later)
+    assert [o["open_utc"] for o in orders] == [T0 + 300, T0 + 601, T0 + 902]
     assert [o["result"] for o in orders] == ["loss", "loss", "win"]
     assert lad["status"] == "won" and lad["final_level"] == 2
     assert lad["pnl"] == pytest.approx(0.85, abs=0.011)
@@ -59,7 +60,7 @@ def test_tie_repeats_same_level_once(settings, guard):
     server = FakePOServer(results=["tie", "win"])
     _, _, lad, orders = run(_run_one(settings, guard, server))
     assert [(o["level"], o["attempt"], o["stake"]) for o in orders] == [(0, 0, 1.0), (0, 1, 1.0)]
-    assert orders[1]["open_utc"] == T0 + 600
+    assert orders[1]["open_utc"] == T0 + 601
     assert lad["status"] == "won" and lad["final_level"] == 0
 
 

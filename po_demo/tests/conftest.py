@@ -127,6 +127,9 @@ class FakePOServer:
                                                "amount": d["amount"], "command": 0 if d["action"] == "call" else 1,
                                                "isDemo": 1, "percentProfit": self.payout})
             if self.auto_close:
+                clock = getattr(self, "clock", None)
+                if clock is not None:
+                    clock.t += float(d.get("time", 300)) + 1.0   # result arrives about 1 s after expiry
                 self.close_deal(ws, did, d["action"], d["amount"], self.results.pop(0) if self.results else "loss")
 
     def close_deal(self, ws, did, action, amount, result):
@@ -193,4 +196,7 @@ async def connected(server, guard):
 
 async def make_bot(settings, server, guard, rows=None, clock=None):
     c = await connected(server, guard)
-    return Bot(settings, c, Store(settings.db_path), FakeSource(rows), clock or FakeClock())
+    clock = clock or FakeClock()
+    # The fake server moves virtual time to just after expiry before it sends a result, like the real one.
+    server.clock = clock
+    return Bot(settings, c, Store(settings.db_path), FakeSource(rows), clock)

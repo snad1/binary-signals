@@ -24,10 +24,10 @@ Demo only, enforced in code (see "Demo lock").
 ## Timing rule (Snad)
 Each ladder's first order goes on the **next 5-minute UTC boundary strictly after the moment the bot sees
 the signal**, never on the minute it arrives: seen 09:16 or 09:19 -> 09:20; seen exactly 09:10:00 -> 09:15;
-seen 09:14:59.9 -> 09:20 (less than 1 s left to send). With 300 s expiry every order closes on a boundary,
-and each later level (or tie repeat) goes on the next boundary after the previous order settles: L0 09:20,
-L1 09:30, L2 09:40. The result of the 09:20 order is only known just after 09:25:00, so 09:25 is not
-reachable. The channel's own entry time and `mg_entries` are not used for timing; the channel time and the
+seen 09:14:59.9 -> 09:20 (less than 1 s left to send). Each later level (or tie repeat) goes in straight away
+once the previous result is known (Snad's choice, 2026-11-30): L0 09:20:00, L1 about 09:25:01, L2 about
+09:30:02, so later levels drift about a second per level off the marks. The channel's own entry time and
+`mg_entries` are not used for timing; the channel time and the
 aligned time are both stored per ladder and the report shows the median difference.
 One helper does this: `mg.next_boundary(t)`.
 
