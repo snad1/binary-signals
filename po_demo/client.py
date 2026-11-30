@@ -6,6 +6,7 @@ Own code on purpose: the vendored library turns TLS verification off. This clien
 import asyncio
 import contextlib
 import logging
+import time
 
 from . import protocol
 from .config import HEADERS
@@ -52,6 +53,9 @@ class POClient:
         self._connect_fn = connect or _default_connect
         self.ready_timeout = ready_timeout
         self.idle_timeout = idle_timeout
+        self.keepalive_s = 20.0
+        self._last_ps = 0.0
+        self.clock_fn = time.monotonic
         self.ws = None
         self.url = None
         self.halted = None
@@ -128,6 +132,12 @@ class POClient:
                     await asyncio.sleep(backoff)
                     backoff = min(backoff * 2, 300.0)
                     continue
+            # The browser sends 42["ps"] about every 20 s on this socket; the server drops quiet clients on a
+            # fixed 3-minute schedule, so mirror the browser's keepalive.
+            if self.demo_ok and self.clock_fn() - self._last_ps >= self.keepalive_s:
+                self._last_ps = self.clock_fn()
+                with contextlib.suppress(Exception):
+                    await self._send_raw('42["ps"]')
             await asyncio.sleep(1.0)
 
     async def wait_opened(self, timeout):
@@ -173,7 +183,7 @@ class POClient:
         except asyncio.CancelledError:
             raise
         except Exception as e:  # noqa: BLE001 - any socket failure ends this session; run() reconnects
-            log.warning("connection lost: %s", type(e).__name__)
+            log.warning("connection lost: %s %s", type(e).__name__, str(e)[:60])
         finally:
             if ws is self.ws:
                 self._mark_down()
@@ -207,7 +217,7 @@ class POClient:
             if done:
                 await self._dispatch(*done)
         elif pkt.kind in ("disconnect", "close"):
-            raise ConnectionError("server closed the socket")
+            raise ConnectionError(f"server sent {pkt.kind} ({raw[:8]})")
         elif pkt.kind == "connect_error":
             raise ConnectionError("socket.io connect_error")
 
