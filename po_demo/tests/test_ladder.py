@@ -249,3 +249,25 @@ def test_running_ladder_waits_for_unknown_payout(settings, guard):
     server = FakePOServer(results=["loss", "win"])
     _, _, lad, orders = run(_run_one(settings, guard, server, prep=prep))
     assert [o["level"] for o in orders] == [0, 1] and lad["status"] == "won"
+
+
+def test_incorrect_exptime_is_resent_a_few_seconds_later(settings, guard):
+    # 2026-11-30 22:00:00 UTC: #AXP_otc and KESUSD_otc were refused with IncorrectExpTime and the ladders dropped.
+    server = FakePOServer(results=["win"], reject=["IncorrectExpTime", "IncorrectExpTime"])
+    _, _, lad, orders = run(_run_one(settings, guard, server))
+    assert server.rejected == 2 and len(server.orders) == 1
+    assert lad["status"] == "won" and len(orders) == 1
+    assert orders[0]["open_utc"] == T0 + 300 + 2 * settings.exptime_retry_s
+
+
+def test_incorrect_exptime_gives_up_after_retries(settings, guard):
+    server = FakePOServer(reject=["IncorrectExpTime"] * 4)
+    _, _, lad, _ = run(_run_one(settings, guard, server))
+    assert server.rejected == 4 and server.orders == []
+    assert lad["status"] == "aborted" and "IncorrectExpTime" in lad["note"]
+
+
+def test_other_rejections_are_not_retried(settings, guard):
+    server = FakePOServer(reject=["NotEnoughMoney"])
+    _, _, lad, _ = run(_run_one(settings, guard, server))
+    assert server.rejected == 1 and lad["status"] == "aborted"

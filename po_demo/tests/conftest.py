@@ -80,7 +80,8 @@ class FakePOServer:
     """Speaks the observed demo handshake and the library's order replies."""
 
     def __init__(self, balance=10000.0, balance_is_demo=1, payout=85, results=None, auto_close=True,
-                 deal_is_demo=1, opened_deals=(), closed_deals=(), assets=None):
+                 deal_is_demo=1, opened_deals=(), closed_deals=(), assets=None, reject=()):
+        self.reject = list(reject)   # failopenOrder errors to answer, in order, before accepting
         self.balance = balance
         self.balance_is_demo = balance_is_demo
         self.payout = payout
@@ -120,6 +121,10 @@ class FakePOServer:
             ws.push_event("successupdateBalance", {"balance": self.balance, "isDemo": self.balance_is_demo})
         elif m.startswith('42["openOrder"'):
             d = json.loads(m[2:])[1]
+            if self.reject:
+                self.rejected = getattr(self, "rejected", 0) + 1
+                ws.push_event("failopenOrder", {"error": self.reject.pop(0), "requestId": d["requestId"]})
+                return
             self.orders.append(d)
             self.n += 1
             did = f"D{self.n}"
