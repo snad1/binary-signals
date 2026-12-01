@@ -59,3 +59,16 @@ def test_compact_report_stays_under_limit_with_many_channels():
     signals = signals + [_sig(100 + i, f"Channel number {i} with a long name", 1) for i in range(30)]
     text = report.build(ladders, orders, signals, compact=True, now=T0 + 10_000)
     assert len(text) <= report.COMPACT_LIMIT
+
+
+def test_plain_report_says_what_snad_asked_for():
+    ladders, orders, signals = sample()
+    text = report.plain(ladders, orders, signals, halted=True, now=T0 + 10_000)
+    assert len(text) <= report.COMPACT_LIMIT
+    assert "HALTED" in text
+    assert "Balance: $900.00 at start" in text
+    assert "Won at: direct 1 · MG2 1" in text
+    assert "1 lost all the way" in text
+    assert "Deepest Martingale: MG7 (1x) | biggest stake $231.35" in text
+    assert "most in one ladder $427.16" in text
+    assert "Per source:" in text and "• A: 2 ladders" in text and "not on PO" in text

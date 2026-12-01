@@ -1,7 +1,7 @@
 """Stats for the Pocket Option DEMO bot.
 
     python -m po_demo.report            # full, with a per-level table
-    python -m po_demo.report --compact  # 07:00 report section, kept under ~1,500 chars
+    python -m po_demo.report --compact  # 07:00 report section in plain words, under ~1,500 chars
 """
 import argparse
 import collections
@@ -186,6 +186,93 @@ def build(ladders, orders, signals, compact=False, halted=False, now=None):
     return text
 
 
+def _money(x):
+    return f"-${abs(x):,.2f}" if x < 0 else f"+${x:,.2f}"
+
+
+def _deepest(st):
+    """Deepest level any ladder reached (won or lost) and how often."""
+    levels = [lv for lv, c in st["per_level"].items() if sum(c.values())]
+    if not levels:
+        return None, 0
+    top = max(levels)
+    return top, sum(st["per_level"][top].values())
+
+
+def plain(ladders, orders, signals, halted=False, now=None):
+    """07:00 section in plain words (Snad 2026-12-01): balance, profit per day, where ladders won,
+    deepest Martingale, biggest stake, biggest drop, then one line per source."""
+    now = now or time.time()
+    settled = [o for o in orders if o["result"] in ("win", "loss", "tie")]
+    first = next((o["balance_before"] for o in orders if o["balance_before"] is not None), None)
+    total = group_stats(ladders, orders, signals, now)
+    out = ["💰 Pocket Option DEMO bot ($1 base, Martingale up to 7)"]
+    if halted:
+        out.append("⛔ HALTED: data/HALT present, the bot refuses to run")
+    pnl_orders = round(sum(o["pnl"] or 0.0 for o in settled), 2)
+    if first is not None:
+        nowbal = first + pnl_orders
+        out.append(f"Balance: ${first:,.2f} at start -> ${nowbal:,.2f} now "
+                   f"({_money(pnl_orders)}, {pnl_orders / first:+.1%})")
+    days = collections.defaultdict(lambda: [0, 0.0])
+    for x in ladders:
+        if x["aligned_entry_utc"] and (x["status"] in FINISHED or x["pnl"]):
+            d = time.strftime("%d %b", time.gmtime(x["aligned_entry_utc"]))
+            days[d][0] += 1
+            days[d][1] += x["pnl"] or 0.0
+    if days:
+        out.append("Per day (UTC): " + " | ".join(f"{d} {_money(p)} ({n})" for d, (n, p) in days.items()))
+    ls = total["lad_status"]
+    stopped = [x for x in ladders if x["status"] in ("aborted", "interrupted", "missed_restart")]
+    line = (f"Ladders: {total['finished']} finished, {ls.get('won', 0)} won, "
+            f"{total['full_loss']} lost all the way")
+    if stopped:
+        line += f", {len(stopped)} stopped early ({_money(sum(x['pnl'] or 0.0 for x in stopped))})"
+    out.append(line)
+    names = {0: "direct"}
+    won = " · ".join(f"{names.get(lv, f'MG{lv}')} {n}" for lv, n in sorted(total["won_at"].items()) if lv is not None)
+    out.append(f"Won at: {won or '-'}")
+    top, n_top = _deepest(total)
+    stakes = [o["stake"] or 0.0 for o in settled]
+    per_ladder = collections.defaultdict(float)
+    for o in settled:
+        per_ladder[o["ladder_id"]] += o["stake"] or 0.0
+    if top is not None:
+        out.append(f"Deepest Martingale: MG{top} ({n_top}x) | biggest stake ${max(stakes):,.2f} | "
+                   f"most in one ladder ${max(per_ladder.values()):,.2f}")
+    out.append(f"Biggest drop in balance: -${total['dd']:,.2f}")
+    if total["l0_n"]:
+        p = total["l0_k"] / total["l0_n"]
+        be = mg.break_even(total["ratio"]) if total["ratio"] else None
+        out.append(f"First entry right: {p:.0%} of {total['l0_n']}" + (f" (break-even {be:.0%})" if be else ""))
+    by_id = {x["id"]: x for x in ladders}
+    orders_by = collections.defaultdict(list)
+    for o in orders:
+        orders_by[o["ladder_id"]].append(o)
+    chans = collections.OrderedDict()
+    for s in signals:
+        chans.setdefault(s["channel"] or s["chat_id"] or "?", []).append(s)
+    if chans:
+        out.append("Per source:")
+    for name, sigs in chans.items():
+        lids = sorted({s["ladder_id"] for s in sigs if s["ladder_id"] is not None and s["ladder_id"] in by_id})
+        st = group_stats([by_id[i] for i in lids], [o for i in lids for o in orders_by[i]], sigs, now)
+        dtop, _ = _deepest(st)
+        txt = f"• {name}: {st['finished']} ladder{'' if st['finished'] == 1 else 's'}, {_money(st['pnl'])}"
+        if dtop is not None:
+            txt += f", deepest MG{dtop}"
+        skipped = {k: st["sig_status"].get(k, 0) for k in ("late", "no_equivalent")}
+        extra = [f"{v} {'late' if k == 'late' else 'not on PO'}" for k, v in skipped.items() if v]
+        if extra:
+            txt += " | skipped " + ", ".join(extra)
+        out.append(txt)
+    text = "\n".join(out)
+    while len(text) > COMPACT_LIMIT and len(out) > 1:
+        out.pop()
+        text = "\n".join(out)
+    return text
+
+
 def main(argv=None):
     s = Settings.from_env()
     ap = argparse.ArgumentParser(prog="po_demo.report")
@@ -197,7 +284,10 @@ def main(argv=None):
         print("PO DEMO: no data yet" + (" (HALTED)" if halted else ""))
         return 0
     ladders, orders, signals = load(a.db)
-    print(build(ladders, orders, signals, compact=a.compact, halted=halted))
+    if a.compact:
+        print(plain(ladders, orders, signals, halted=halted))
+    else:
+        print(build(ladders, orders, signals, halted=halted))
     return 0
 
 
