@@ -145,7 +145,28 @@ async def main_async(args, cfg):
                 ev.emit("checker_error", error=repr(ex))
             await asyncio.sleep(interval)
 
+    async def nudge_loop():
+        # Only write the recorder does: the start command to bot chats with a `nudge:` block (see bs/nudge.py).
+        from bs import nudge
+        targets = [(ent, c) for ent, c in resolved if c.get("nudge")]
+        sent = {}
+        while targets:
+            for ent, c in targets:
+                n = c["nudge"]
+                try:
+                    last = nudge.last_signal_utc(con, c["chat_id"])
+                    if nudge.due(time.time(), last, sent.get(c["chat_id"]), int(n.get("quiet_min", 60)),
+                                 int(n.get("min_gap_min", 60))):
+                        await client.send_message(ent, str(n.get("command", "/start")))
+                        sent[c["chat_id"]] = time.time()
+                        log.info("nudged %s with %s (last signal %s)", c["label"], n.get("command", "/start"), last)
+                        ev.emit("nudge", chat_id=c["chat_id"], label=c["label"], last_signal_utc=last)
+                except Exception as ex:  # keep reading even if a send fails
+                    log.warning("nudge %s failed: %s", c["label"], ex)
+            await asyncio.sleep(60)
+
     asyncio.create_task(checker_loop())
+    asyncio.create_task(nudge_loop())
     ev.emit("service_start", channels=labels)
     log.info("listening to %d channels: %s", len(labels), ", ".join(labels.values()))
     await client.run_until_disconnected()

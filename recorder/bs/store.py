@@ -108,6 +108,7 @@ def channels(cfg):
             "templates": c.get("templates") or [],
             "format": c.get("format") or "",
             "incoming_only": bool(c.get("incoming_only")),
+            "nudge": c.get("nudge") or None,
         })
     return out
 
