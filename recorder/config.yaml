@@ -48,6 +48,7 @@ channels:
     unmarked_otc: never   # writes '_otc' on OTC assets
     format: po_signal_bot # 'SIGNAL ⬇ / Asset: X_otc / Payout / Accuracy / Expiration: M5', no entry time
     incoming_only: true   # the chat also holds Snad's own /start and settings commands
+    nudge: {command: "/start", quiet_min: 60, min_gap_min: 60}   # resend /start after an hour without signals
 
 paths:
   db: /opt/binary-signals/data/signals.db
