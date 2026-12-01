@@ -63,6 +63,9 @@ class Settings:
     # (stake = (losses so far + base x payout) / payout), so any payout above this still recovers every loss.
     min_running_payout_pct: float = 1.0
     payout_wait_s: int = 15
+    # Snad 2026-12-01: a running ladder pauses below this payout and resumes on a later 5-minute mark.
+    hold_below_pct: float = 70.0
+    hold_max_s: float = 86400.0
     max_ladder_cost: float = 500.0
     exposure_cap: float = 500.0
     poll_s: float = 5.0
@@ -95,7 +98,8 @@ class Settings:
         Demo hosts are not configurable."""
         if cfg.get("channels"):
             self.channels = normalize_channels(cfg["channels"])
-        for key in ("exposure_cap", "min_entry_payout_pct", "max_ladder_cost", "min_running_payout_pct"):
+        for key in ("exposure_cap", "min_entry_payout_pct", "max_ladder_cost", "min_running_payout_pct",
+                    "hold_below_pct", "hold_max_s"):
             if cfg.get(key) is not None:
                 setattr(self, key, float(cfg[key]))
         if cfg.get("signals_db"):
