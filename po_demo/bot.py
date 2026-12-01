@@ -238,21 +238,34 @@ class Bot:
                                       expected_close_utc=now + cfg.expiry_s, balance_before=bal)
         except sqlite3.IntegrityError:
             raise LadderAbort(f"level {level} attempt {attempt} already placed; not placing it twice") from None
-        try:
-            opened = await self.c.place_order(asset, stake, action, rid, cfg.expiry_s, cfg.open_timeout_s)
-        except OrderRejected as e:
-            self.s.set_order(oid, status="failed", note=str(e)[:200])
-            raise LadderAbort(f"order rejected: {e}") from None
-        except NotReady as e:
-            self.s.set_order(oid, status="failed", note=f"not sent: {e}")
-            raise LadderAbort("connection not ready, order not sent") from None
-        except GuardError:
-            self.s.set_order(oid, status="failed", note="demo guard")
-            raise
-        except (TimeoutError, ConnectionError) as e:
-            # It may or may not be open on the server: never resend, leave it for reconcile().
-            self.s.set_order(oid, status="unconfirmed", note=type(e).__name__)
-            raise LadderAbort("open reply missing; order left unconfirmed and not resent") from None
+        tries = 0
+        while True:
+            try:
+                opened = await self.c.place_order(asset, stake, action, rid, cfg.expiry_s, cfg.open_timeout_s)
+                break
+            except OrderRejected as e:
+                # A failopenOrder means nothing was opened, so resending is safe. PO answered IncorrectExpTime to
+                # orders sent exactly at 22:00:00 UTC (its day rollover, 2026-11-30); a few seconds later is fine.
+                if "IncorrectExpTime" in str(e) and tries < cfg.exptime_retries:
+                    tries += 1
+                    log.info("ladder %s level %s: %s, retry %d in %.0f s", lid, level, e, tries, cfg.exptime_retry_s)
+                    await self.clock.sleep(cfg.exptime_retry_s)
+                    rid, now = str(uuid.uuid4()), self.clock.now()
+                    self.s.set_order(oid, request_id=rid, open_utc=now, expected_close_utc=now + cfg.expiry_s,
+                                     note=f"IncorrectExpTime x{tries}")
+                    continue
+                self.s.set_order(oid, status="failed", note=str(e)[:200])
+                raise LadderAbort(f"order rejected: {e}") from None
+            except NotReady as e:
+                self.s.set_order(oid, status="failed", note=f"not sent: {e}")
+                raise LadderAbort("connection not ready, order not sent") from None
+            except GuardError:
+                self.s.set_order(oid, status="failed", note="demo guard")
+                raise
+            except (TimeoutError, ConnectionError) as e:
+                # It may or may not be open on the server: never resend, leave it for reconcile().
+                self.s.set_order(oid, status="unconfirmed", note=type(e).__name__)
+                raise LadderAbort("open reply missing; order left unconfirmed and not resent") from None
         did = str(opened.get("id") or "")
         pct_used = _num(opened.get("percentProfit")) or pct
         if not did:

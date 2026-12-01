@@ -69,6 +69,8 @@ class Settings:
     ready_timeout_s: float = 45.0
     open_timeout_s: float = 20.0
     close_grace_s: float = 120.0
+    exptime_retries: int = 3       # resend after an IncorrectExpTime rejection (nothing was opened)
+    exptime_retry_s: float = 3.0
     urls: tuple = DEMO_URLS
 
     @property
