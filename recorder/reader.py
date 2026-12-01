@@ -161,7 +161,7 @@ async def main_async(args, cfg):
                         sent[c["chat_id"]] = time.time()
                         log.info("nudged %s with %s (last signal %s)", c["label"], n.get("command", "/start"), last)
                         ev.emit("nudge", chat_id=c["chat_id"], label=c["label"], last_signal_utc=last)
-                except Exception as ex:  # keep reading even if a send fails
+                except Exception as ex:  # noqa: BLE001 - keep reading even if a send fails
                     log.warning("nudge %s failed: %s", c["label"], ex)
             await asyncio.sleep(60)
 

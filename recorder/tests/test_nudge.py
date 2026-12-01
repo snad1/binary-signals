@@ -21,8 +21,9 @@ def test_never_seen_a_signal_nudges():
 
 
 def test_config_carries_nudge_only_for_pocketsignals():
-    from bs.store import load_config, channels
     import os
+
+    from bs.store import channels, load_config
     cfg = load_config(os.path.join(os.path.dirname(__file__), "..", "config.yaml"))
     by = {c["label"]: c.get("nudge") for c in channels(cfg)}
     assert by["PocketSignals"]["command"] == "/start"
