@@ -262,7 +262,7 @@ def test_incorrect_exptime_is_resent_a_few_seconds_later(settings, guard):
 
 def test_incorrect_exptime_gives_up_after_retries(settings, guard):
     server = FakePOServer(reject=["IncorrectExpTime"] * 4)
-    _, _, lad, orders = run(_run_one(settings, guard, server))
+    _, _, lad, _ = run(_run_one(settings, guard, server))
     assert server.rejected == 4 and server.orders == []
     assert lad["status"] == "aborted" and "IncorrectExpTime" in lad["note"]
 
