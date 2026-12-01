@@ -22,8 +22,9 @@ Demo only, enforced in code (see "Demo lock").
 - Entry limits (Snad, 2026-11-30), both settings: a new ladder starts only if the asset pays at least
   `min_entry_payout_pct` (default 80%, else `low_payout`) and a full loss at that payout would cost at most
   `max_ladder_cost` (default $500, else `too_costly`; with the defaults this means about 82% or more).
-  A ladder already running always places its next level, whatever the payout (Snad, 2026-11-30); the stake is
-  sized from that payout so a win still recovers every loss. Only an unknown payout waits up to 15 s.
+  A ladder already running holds when the payout is under `hold_below_pct` (70%, Snad 2026-12-01): it keeps its
+  losses, re-checks on every 5-minute mark and carries on at the same level once the payout is back at 70% or
+  more (stake sized from that payout, so a win still recovers every loss). After `hold_max_s` (24 h) it gives up.
 - Exposure cap: a new ladder is refused (`capped`) when the open stake across running ladders plus the
   new $1 would exceed $500 (`exposure_cap`). Before every order the last demo balance must cover the stake.
 

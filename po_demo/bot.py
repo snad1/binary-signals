@@ -185,6 +185,25 @@ class Bot:
                             break
                         await asyncio.sleep(1)
                         pct = self.c.payout(asset)
+                    # Snad 2026-12-01: below hold_below_pct the next level is not placed. The ladder holds its
+                    # losses and re-checks the payout on every 5-minute mark, then carries on at the same level
+                    # (stake sized from the new payout) once it is back at or above hold_below_pct.
+                    held_since = None
+                    while (pct is None or pct < cfg.hold_below_pct) and cfg.hold_below_pct > 0:
+                        now = self.clock.now()
+                        held_since = held_since or now
+                        if now - held_since >= cfg.hold_max_s:
+                            raise LadderAbort(f"payout {pct}% under {cfg.hold_below_pct:g}% for "
+                                              f"{cfg.hold_max_s / 3600:g} h; losses kept")
+                        self.s.set_ladder(lid, note=f"holding at level {level}: payout {pct}% < {cfg.hold_below_pct:g}%")
+                        log.info("ladder %s holding at level %s: payout %s%% < %g%%", lid, level, pct,
+                                 cfg.hold_below_pct)
+                        await self.clock.sleep_until(mg.next_boundary(now, cfg.boundary_s, cfg.min_lead_s))
+                        if not await self.c.wait_ready(cfg.ready_timeout_s):
+                            raise LadderAbort("no demo-verified connection")
+                        pct = self.c.payout(asset)
+                    if held_since is not None:
+                        self.s.set_ladder(lid, note=f"held {(self.clock.now() - held_since) / 60:.0f} min at level {level}")
                 floor = cfg.min_payout_pct if first else cfg.min_running_payout_pct
                 try:
                     r = mg.ratio_from_pct(pct, floor)

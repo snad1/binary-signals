@@ -227,6 +227,7 @@ def test_late_call_skipped_and_timeless_source_uses_next_mark(settings, guard):
 
 
 def test_running_ladder_places_next_level_at_low_payout(settings, guard):
+    settings.hold_below_pct = 0   # the hold rule (next test) off: this checks the stake maths only
     # 2026-11-30 NZDUSD_otc: L0 and L1 lost at 80%, then the payout fell to 55% and the ladder was aborted
     # at -3.52. Snad: always trade the next gale. Level 2 is sized from the 55% so a win still recovers all.
     pays = iter([80, 80, 55, 55])
@@ -271,3 +272,33 @@ def test_other_rejections_are_not_retried(settings, guard):
     server = FakePOServer(reject=["NotEnoughMoney"])
     _, _, lad, _ = run(_run_one(settings, guard, server))
     assert server.rejected == 1 and lad["status"] == "aborted"
+
+
+def test_running_ladder_holds_below_70_and_resumes_on_a_later_mark(settings, guard):
+    # Snad 2026-12-01: lost L0 and L1, payout drops under 70%: keep the losses, re-check every 5-minute mark,
+    # carry on with level 2 once the payout is back at 70% or more.
+    pays = iter([80, 80, 55, 60, 75])
+
+    def prep(bot):
+        bot.c.payout = lambda asset: next(pays, 75)
+        bot.cfg.max_ladder_cost = 100000
+    server = FakePOServer(results=["loss", "loss", "win"], payout=80)
+    _, _, lad, orders = run(_run_one(settings, guard, server, prep=prep))
+    assert [o["level"] for o in orders] == [0, 1, 2]
+    assert orders[2]["stake"] == mg.round_cents((1.0 + 2.25 + 0.75) / 0.75)
+    assert orders[2]["open_utc"] == T0 + 1500   # L1 result ~T0+902 at 55%, T0+1200 60%, T0+1500 75%: go
+    assert orders[2]["open_utc"] % 300 == 0
+    assert lad["status"] == "won" and "held" in lad["note"]
+
+
+def test_hold_gives_up_after_hold_max_and_keeps_losses(settings, guard):
+    settings.hold_max_s = 1800
+
+    def prep(bot):
+        seq = iter([80])
+        bot.c.payout = lambda asset: next(seq, 50)
+        bot.cfg.max_ladder_cost = 100000
+    server = FakePOServer(results=["loss"], payout=80)
+    _, _, lad, orders = run(_run_one(settings, guard, server, prep=prep))
+    assert len(orders) == 1 and lad["status"] == "aborted" and "losses kept" in lad["note"]
+    assert lad["pnl"] == -1.0
