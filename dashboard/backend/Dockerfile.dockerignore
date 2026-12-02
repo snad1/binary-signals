@@ -1,6 +1,8 @@
 # Allow-list: the build context is the whole repo, but the image only needs these.
 *
 !po_demo/*.py
+!recorder/bs/__init__.py
+!recorder/bs/parser.py
 !dashboard/backend/requirements.txt
 !dashboard/backend/alembic.ini
 !dashboard/backend/migrations/**

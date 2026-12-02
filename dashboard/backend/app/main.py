@@ -1,5 +1,5 @@
-"""FastAPI app: auth (Epic 2), Pocket Option accounts (Epic 3), /api/healthz (open liveness), /api/health and
-/api/summary (owner only).
+"""FastAPI app: auth (Epic 2), Pocket Option accounts (Epic 3), channels (Epic 4), /api/healthz (open liveness),
+/api/health and /api/summary (owner only).
 
 Read-only over the bots' data. Start with `uvicorn --factory app.main:create_app`.
 """
@@ -21,6 +21,7 @@ from .auth import admin, routes
 from .auth.core import AuthError
 from .auth.deps import auth_error_handler, csrf_guard, require_owner, validation_error_handler
 from .auth.security import SecretBox
+from .channels import routes as channels
 from .db import Database
 from .schemas import Health, Liveness, Summary
 from .settings import MIN_SECRET_KEY_LEN, Settings, get_settings
@@ -68,6 +69,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(routes.invites)
     app.include_router(admin.router)
     app.include_router(accounts.router)
+    app.include_router(channels.router)
 
     def halted() -> bool:
         return os.path.exists(os.path.join(os.path.dirname(os.path.abspath(settings.po_demo_db)), "HALT"))

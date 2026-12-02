@@ -14,6 +14,7 @@ from sqlalchemy import (
     Double,
     ForeignKey,
     Index,
+    Integer,
     LargeBinary,
     MetaData,
     String,
@@ -148,14 +149,64 @@ class PoAccount(Base):
 
 
 class Channel(Base):
+    """A Telegram signal source, global for all users (Epic 4).
+
+    `peer` is what Telethon resolves (-100... channel, positive id for a user/bot chat, @name); `chat_id` is the
+    recorder's bare id, unknown (NULL) for a @name until the owner adds it. Status: `onboarding` (recorded, never
+    traded), `recording` (ready: accounts may trade it), `archived` (not read, never traded, data kept).
+    """
+
     __tablename__ = "channels"
+    __table_args__ = (
+        CheckConstraint("status IN ('onboarding', 'recording', 'archived')", name="status"),
+        CheckConstraint("format IN ('generic', 'po_signal_bot', 'custom')", name="format"),
+        CheckConstraint("unmarked_otc IN ('never', 'weekend', 'always')", name="unmarked_otc"),
+    )
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
-    chat_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    chat_id: Mapped[str | None] = mapped_column(String(64), unique=True)
+    peer: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     label: Mapped[str] = mapped_column(String(120), nullable=False)
     tz: Mapped[str] = mapped_column(String(64), nullable=False, server_default="UTC")
-    format: Mapped[str | None] = mapped_column(String(64))
-    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    format: Mapped[str] = mapped_column(String(64), nullable=False, server_default="generic")
+    # line regexes for the recorder's template step (format `custom`)
+    templates: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    expiry_s: Mapped[int] = mapped_column(Integer, nullable=False, server_default="300")
+    max_mg: Mapped[int] = mapped_column(Integer, nullable=False, server_default="3")
+    unmarked_otc: Mapped[str] = mapped_column(String(8), nullable=False, server_default="never")
+    incoming_only: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    status: Mapped[str] = mapped_column(String(16), nullable=False, server_default="onboarding")
+    # {"enabled": bool, "command": "/start", "quiet_min": 60, "min_gap_min": 60}; bot chats only
+    nudge: Mapped[dict | None] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _now()
+    ready_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    ready_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class ChannelSample(Base):
+    """A message pasted by the owner while onboarding a channel; parsed again on every read with the channel's
+    current settings, so changing the timezone or format re-checks every sample."""
+
+    __tablename__ = "channel_samples"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"), nullable=False, index=True)
+    text: Mapped[str] = mapped_column(Text, nullable=False)
+    posted_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = _now()
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
+class AccountChannel(Base):
+    """A PO account trades this channel. Only `recording` channels get rows; archiving removes them."""
+
+    __tablename__ = "po_account_channels"
+
+    account_id: Mapped[int] = mapped_column(ForeignKey("po_accounts.id", ondelete="CASCADE"), primary_key=True)
+    channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"), primary_key=True,
+                                            index=True)
+    created_at: Mapped[datetime] = _now()
 
 
 class Setting(Base):

@@ -1,9 +1,10 @@
 # binary-signals dashboard
 
 Web dashboard for the Pocket Option DEMO bot and the signal recorder. Epics 1 (foundations), 2 (users, login,
-2FA) and 3 (Pocket Option accounts) of [docs/dashboard-backlog.md](../docs/dashboard-backlog.md): read-only
-reports, a health page, invite-only accounts with required TOTP 2FA, per-user Pocket Option accounts with encrypted
-sessions, and the Postgres schema the later epics build on.
+2FA), 3 (Pocket Option accounts) and 4 (channels) of [docs/dashboard-backlog.md](../docs/dashboard-backlog.md):
+read-only reports, a health page, invite-only accounts with required TOTP 2FA, per-user Pocket Option accounts with
+encrypted sessions, the channel list with onboarding and per-account trading switches, and the Postgres schema the
+later epics build on.
 
 ## Layout
 
@@ -16,6 +17,8 @@ dashboard/
 
 The backend imports `po_demo.report` (from the repo root) for every statistic, so the dashboard and the 07:00
 Telegram report use the same definitions. A test checks that every number `plain()` prints matches `/api/summary`.
+It also imports the recorder's parser (`recorder/bs/parser.py`, read-only; the image copies only that file and the
+package's empty `__init__.py`) so the channel onboarding preview parses samples exactly as the recorder does.
 
 ## API
 
@@ -43,6 +46,12 @@ Telegram report use the same definitions. A test checks that every number `plain
   `PATCH /{id}` (rename; changing socket URLs needs step-up), `PUT /{id}/session` (replace, step-up),
   `POST /{id}/enable` (REAL: step-up and `{"confirm": "<label>"}`), `POST /{id}/disable`, `DELETE /{id}` (step-up),
   `POST /{id}/test` (connect-only check). See "Pocket Option accounts" below.
+- Channels (`/api/channels`, signed in): `GET` list (`?archived=true` adds archived ones), `GET /meta`, `GET /trading`
+  (the caller's PO accounts, the owner: everyone's, with the channels each trades), `PUT /{id}/accounts/{account_id}`
+  (`{"enabled": bool}`, own accounts only). Owner only: `POST` add, `PATCH /{id}`, `POST /{id}/preview` (parse without
+  saving), `GET`/`POST /{id}/samples`, `DELETE /{id}/samples/{sample_id}`, `POST /{id}/ready` (step-up),
+  `POST /{id}/archive`, `POST /{id}/restore`, `DELETE /{id}` (step-up), `PUT /{id}/nudge`, `GET /export`. See
+  "Channels" below.
 
 Errors from the auth layer are `{"detail": "<plain message>", "code": "<machine code>"}`; the frontend reacts to
 the code (`not_authenticated`, `session_expired`, `mfa_required`, `enrol_required`, `step_up_required`,
@@ -125,6 +134,54 @@ user, and can add one for another user.
 - **Audit**: `po_account_created`, `_updated`, `_session_replaced`, `_enabled`, `_disabled`, `_deleted`, `_tested`
   with the acting user, IP, user agent, account id, kind and the account's user (and label on create/delete).
 
+## Channels (Epic 4)
+
+Page "Channels" (`/channels`). One global list of signal sources. Every signed-in user sees it and chooses, per PO
+account they own, which ready channels that account trades; only the owner adds and manages channels. Nothing here
+reaches the recorder or the bot yet: both keep reading their own files (`recorder/config.yaml`,
+`/opt/po-demo/config.json`) until Epic 8.
+
+- **Ids**: a channel is added by Telegram link (`t.me/name`, `t.me/c/<id>[/<msg>]`), `@username` or numeric id. The
+  dashboard stores the Telethon peer (`-100<id>` for a channel, the plain id for a user or bot chat, `@name`) and the
+  recorder's bare id (`recorder/bs/store.py: bare_id`, the key the recorder and the bot use). Invite links (`t.me/+...`)
+  are refused: they cannot be resolved without Telegram. A `@name` has no bare id until the owner enters the numeric id
+  (onboarding only); it cannot be marked ready before that.
+- **Timezone**: a fixed offset (`UTC-4`, `-03:00`, `GMT+5:30`, stored as `UTC-4`, `UTC-3`, `UTC+5:30`) or an IANA name
+  (`America/New_York`). The recorder's parser reads fixed offsets only, so an IANA zone is turned into the offset in
+  force at the sample's time for the preview, and into today's offset in the export (with a warning).
+- **Format**: `generic` (the recorder's card parser), `po_signal_bot` (PocketSignals cards, entry on the next 5-minute
+  mark) or `custom` (generic plus the channel's own line templates: Python regexes with the groups `asset`,
+  `direction`, `time` and optional `expiry`, `tz`; at most 5, 400 characters each). Plus expiry, Martingale levels and
+  the rule for pairs written without OTC, as in `recorder/config.yaml`.
+- **Status**: `onboarding` (new channels; recorded, never traded), `recording` (ready, tradeable), `archived` (hidden by
+  default, never traded, data kept). No account can switch an onboarding or archived channel on.
+- **Onboarding**: the owner pastes sample posts (separated by a `---` line, an optional UTC "posted at" for posts whose
+  times have no date). "Preview" runs the recorder's own `parse_message` with the channel's settings (or the form's
+  unsaved ones) and shows per sample the asset, direction, entry time in UTC and channel time, expiry, Martingale times
+  and flags, a result line, or why it is not a signal. Saved samples (at most `CHANNEL_MAX_SAMPLES`, 100) are parsed
+  again on every read, so changing the timezone or format re-checks them.
+- **Mark ready**: step-up 2FA, a numeric id, and at least `CHANNEL_READY_MIN_SAMPLES` (3) saved samples that parse as
+  signals with the current settings. After that, changing how the channel is parsed (timezone, format, templates,
+  expiry, levels, OTC rule) needs step-up too; renaming does not.
+- **Archive / restore**: archiving removes every account's trading switch for the channel (the audit row lists them);
+  restoring brings it back as `recording` if it was ever marked ready, else `onboarding`, with all switches off.
+  **Delete** only for an onboarding channel with no samples, with step-up; anything else is archived.
+- **Trading switches**: per PO account (`po_account_channels`), scoped by `owned()` (another user's account answers
+  404). Switching a channel on for a REAL account needs step-up; switching off never does.
+- **Nudge** (bot chats only: a positive id or a username ending in `bot`): command, quiet minutes, gap minutes, on/off,
+  the same block the recorder's `nudge_loop` reads.
+- **Export** (`GET /api/channels/export`, owner): the `channels:` block `recorder/config.yaml` would hold (archived
+  channels left out) and, per PO account, the `channels` map of the po-demo `config.json`, to compare with the live
+  files before Epic 8. It writes nothing.
+- **Import** of today's channels, once, from copies of the live files (it only reads the paths it is given):
+  `python -m app.cli import-channels --recorder-config <copy of config.yaml> --po-config <copy of config.json>
+  [--account-id N]`. Recorder channels not yet in the dashboard are added as `recording`; existing ones (same peer or
+  bare id) are left untouched, so a second run changes nothing. With `--po-config`, its channels are switched on for
+  the owner's PO account (the only one, or `--account-id`); switches are only added, never removed.
+- **Audit**: `channel_created`, `_updated` (with the changed fields), `_samples_added`, `_sample_deleted`, `_ready`,
+  `_archived`, `_restored`, `_deleted`, `_nudge_updated` (before and after), `channel_trading_on` / `_off` (account,
+  kind, account's user), and `channels_imported` from the CLI.
+
 ## Reading the bots' live SQLite safely
 
 `po_demo.db` and `signals.db` are WAL databases written all the time by other users (`po-demo`, `root`). The
@@ -169,6 +226,8 @@ Backend:
 | `PO_DEMO_SSID_PATH` | unset | read-only path to the demo bot's session file; when set, testing that session is refused |
 | `PO_TEST_TIMEOUT_S` | `30` | connection test timeout |
 | `PO_TEST_MIN_INTERVAL_S` | `60` | minimum gap between two tests of one account |
+| `CHANNEL_READY_MIN_SAMPLES` | `3` | saved samples that must parse as signals before a channel can be marked ready |
+| `CHANNEL_MAX_SAMPLES` | `100` | saved onboarding samples per channel |
 
 Frontend: `BACKEND_URL` (default `http://localhost:8000`), read at request time by the `/api/*` proxy route.
 
@@ -233,8 +292,11 @@ Schema: revision `0001` has `users`, `auth_sessions`, `po_accounts`, `channels`,
 `disabled_at` to `users`, IP and user agent to `audit_log`, and the tables `invites`, `recovery_codes` and
 `login_failures`. Upgrading to `0002` deletes any `auth_sessions` rows (they have no token hash). `0003` adds to
 `po_accounts` the session fingerprint and the time it was set, and the last connection test (time, ok, balance,
-demo flag, error); it changes no existing rows. Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
-only.
+demo flag, error); it changes no existing rows. `0004` gives `channels` the Telethon peer, parser fields (templates,
+expiry, Martingale levels, OTC rule, incoming only), status, nudge and ready/archive times, makes `chat_id` nullable,
+drops the unused `enabled` column, and adds `channel_samples` and `po_account_channels`; its downgrade puts `enabled`
+back (true for `recording`) and deletes channels without a numeric id. Secret columns (`totp_secret_enc`,
+`session_enc`) hold ciphertext only.
 
 ## Deploying with Coolify (binary.snadstudio.com)
 
@@ -249,7 +311,7 @@ only.
 4. Deploy, then create the owner once, in the backend container (Coolify terminal, or
    `docker exec -it <backend container> python -m app.cli create-owner --email you@example.com`). The password is
    asked twice and not echoed. Sign in at `/login`, scan the QR code, save the recovery codes.
-5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0003`.
+5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0004`.
 6. Compare Overview > "All time" with the latest 07:00 report: the report is all-time, so the numbers should match
    (up to the ladders that finished between 07:00 and now).
 

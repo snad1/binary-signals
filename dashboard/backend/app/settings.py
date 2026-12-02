@@ -9,7 +9,7 @@ MIN_SECRET_KEY_LEN = 32
 class Settings(BaseSettings):
     """DATABASE_URL, PO_DEMO_DB, SIGNALS_DB, SNAPSHOT_DIR, SNAPSHOT_MAX_AGE_S, APP_ENV, DASHBOARD_SECRET_KEY,
     COOKIE_SECURE, TRUST_FORWARDED_FOR, PO_ENDPOINT_DOMAINS, PO_DEMO_SSID_PATH, PO_TEST_TIMEOUT_S,
-    PO_TEST_MIN_INTERVAL_S."""
+    PO_TEST_MIN_INTERVAL_S, CHANNEL_READY_MIN_SAMPLES, CHANNEL_MAX_SAMPLES."""
 
     model_config = SettingsConfigDict(extra="ignore")
 
@@ -34,6 +34,10 @@ class Settings(BaseSettings):
     po_demo_ssid_path: str | None = None
     po_test_timeout_s: float = 30.0
     po_test_min_interval_s: float = 60.0
+    # A channel can be marked ready (tradeable) once this many of its stored samples parse as signals.
+    channel_ready_min_samples: int = 3
+    # Stored onboarding samples per channel.
+    channel_max_samples: int = 100
 
     @property
     def is_production(self) -> bool:
