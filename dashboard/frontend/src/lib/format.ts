@@ -36,3 +36,35 @@ export function tone(x: number | null | undefined): "success" | "danger" | "neut
   if (!x) return "neutral";
   return x > 0 ? "success" : "danger";
 }
+
+/** An API ISO timestamp as "2 Dec 2026, 07:00" in the browser's zone. */
+export function when(iso: string): string {
+  return dateTime(Date.parse(iso) / 1000, Intl.DateTimeFormat().resolvedOptions().timeZone);
+}
+
+/** "Chrome on Windows" style label from a user agent. */
+export function device(ua: string | null): string {
+  if (!ua) return "Unknown device";
+  const browser = /Edg\//.test(ua)
+    ? "Edge"
+    : /Firefox\//.test(ua)
+      ? "Firefox"
+      : /Chrome\//.test(ua)
+        ? "Chrome"
+        : /Safari\//.test(ua)
+          ? "Safari"
+          : null;
+  const os = /iPhone|iPad/.test(ua)
+    ? "iOS"
+    : /Android/.test(ua)
+      ? "Android"
+      : /Windows/.test(ua)
+        ? "Windows"
+        : /Mac OS X/.test(ua)
+          ? "macOS"
+          : /Linux/.test(ua)
+            ? "Linux"
+            : null;
+  if (browser && os) return `${browser} on ${os}`;
+  return browser ?? os ?? ua.slice(0, 40);
+}

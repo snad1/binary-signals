@@ -1,6 +1,6 @@
 # binary-signals dashboard, for Coolify (Docker Compose build pack).
 # Coolify: base directory "/", compose file "/dashboard/docker-compose.yml". Only `frontend` gets a domain;
-# backend and postgres stay on the internal network. Do not attach a public domain before login (Epic 2).
+# backend and postgres stay on the internal network.
 services:
   frontend:
     build:
@@ -21,6 +21,8 @@ services:
     environment:
       APP_ENV: production
       DATABASE_URL: postgresql+psycopg://bsdash:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/bsdash
+      # Encrypts the 2FA secrets. Losing or changing it means every user has to set up 2FA again.
+      DASHBOARD_SECRET_KEY: ${DASHBOARD_SECRET_KEY:?set DASHBOARD_SECRET_KEY}
       PO_DEMO_DB: /data/po-demo/po_demo.db
       SIGNALS_DB: /data/binary-signals/signals.db
       SNAPSHOT_MAX_AGE_S: "60"

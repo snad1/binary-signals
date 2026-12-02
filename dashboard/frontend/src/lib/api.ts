@@ -74,15 +74,137 @@ export interface Summary {
   channels: ChannelRow[];
 }
 
+/**
+ * A failed API call. `code` is the backend's machine code (e.g. `step_up_required`); `userMessage` is only set
+ * for the auth API's plain-language messages, never for raw server errors (W-NEXT-09).
+ */
 export class ApiError extends Error {
-  constructor(public status: number) {
-    super(`API ${status}`);
+  constructor(
+    public status: number,
+    public code: string | null = null,
+    public userMessage: string | null = null,
+  ) {
+    super(`API ${status}${code ? ` ${code}` : ""}`);
   }
 }
 
-/** GET a JSON endpoint through the same-origin /api proxy. Error bodies are never shown to the user (W-NEXT-09). */
-export async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
-  const res = await fetch(path, { signal, headers: { accept: "application/json" }, cache: "no-store" });
-  if (!res.ok) throw new ApiError(res.status);
+/** Header every state-changing call carries; the backend rejects POST/DELETE without it (CSRF guard). */
+export const CSRF_HEADER = { "x-requested-with": "bsdash" } as const;
+
+/** Asked to get a fresh 2FA code from the user; resolves true when the step-up succeeded, false if cancelled. */
+export type StepUpHandler = () => Promise<boolean>;
+
+let stepUpHandler: StepUpHandler | null = null;
+
+/** Registers the dialog that answers `step_up_required`; returns the unregister function. */
+export function setStepUpHandler(handler: StepUpHandler): () => void {
+  stepUpHandler = handler;
+  return () => {
+    if (stepUpHandler === handler) stepUpHandler = null;
+  };
+}
+
+async function toError(res: Response): Promise<ApiError> {
+  try {
+    const body = (await res.json()) as { detail?: unknown; code?: unknown };
+    if (typeof body.code === "string") {
+      return new ApiError(res.status, body.code, typeof body.detail === "string" ? body.detail : null);
+    }
+  } catch {
+    // non-JSON error body: keep it out of the UI
+  }
+  return new ApiError(res.status);
+}
+
+export interface ApiInit {
+  method?: "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
+  body?: unknown;
+  signal?: AbortSignal;
+}
+
+/**
+ * Calls the same-origin /api proxy. On 403 `step_up_required` it asks the registered step-up dialog for a 2FA
+ * code and retries the request once.
+ */
+export async function apiFetch<T>(path: string, init: ApiInit = {}): Promise<T> {
+  const method = init.method ?? "GET";
+  const send = () =>
+    fetch(path, {
+      method,
+      signal: init.signal,
+      cache: "no-store",
+      credentials: "same-origin",
+      headers: {
+        accept: "application/json",
+        ...(method === "GET" ? {} : CSRF_HEADER),
+        ...(init.body === undefined ? {} : { "content-type": "application/json" }),
+      },
+      body: init.body === undefined ? undefined : JSON.stringify(init.body),
+    });
+  let res = await send();
+  if (res.status === 403) {
+    const err = await toError(res);
+    if (err.code !== "step_up_required" || !stepUpHandler || !(await stepUpHandler())) throw err;
+    res = await send();
+  }
+  if (!res.ok) throw await toError(res);
   return (await res.json()) as T;
+}
+
+/** GET a JSON endpoint through the same-origin /api proxy. */
+export function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
+  return apiFetch<T>(path, { signal });
+}
+
+export interface Me {
+  id: number;
+  email: string;
+  role: "owner" | "user";
+  stage: "mfa" | "enrol" | "full";
+  last_2fa_at: string | null;
+  recovery_codes_left: number | null;
+}
+
+export interface SessionRow {
+  id: string;
+  created_at: string;
+  last_seen_at: string;
+  expires_at: string;
+  absolute_expires_at: string;
+  ip: string | null;
+  user_agent: string | null;
+  current: boolean;
+}
+
+export interface InviteRow {
+  id: number;
+  email: string;
+  role: string;
+  created_at: string;
+  expires_at: string;
+  used_at: string | null;
+  revoked_at: string | null;
+  status: "pending" | "used" | "revoked" | "expired";
+  path?: string;
+}
+
+export interface UserRow {
+  id: number;
+  email: string;
+  role: "owner" | "user";
+  created_at: string;
+  two_factor: boolean;
+  disabled: boolean;
+  active_sessions: number;
+}
+
+export interface AuditRow {
+  id: number;
+  at: string;
+  action: string;
+  user_id: number | null;
+  email: string | null;
+  ip: string | null;
+  user_agent: string | null;
+  detail: Record<string, unknown>;
 }

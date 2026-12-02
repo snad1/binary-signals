@@ -4,19 +4,27 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import type { ComponentType, SVGProps } from "react";
 
-import { IconHealth, IconOverview } from "./icons";
+import { useMe } from "./AuthGate";
+import { IconHealth, IconList, IconOverview, IconShield, IconUsers } from "./icons";
 
-const ITEMS: { href: string; label: string; icon: ComponentType<SVGProps<SVGSVGElement>> }[] = [
+type Item = { href: string; label: string; icon: ComponentType<SVGProps<SVGSVGElement>>; owner?: boolean };
+
+const ITEMS: Item[] = [
   { href: "/", label: "Overview", icon: IconOverview },
   { href: "/health", label: "Health", icon: IconHealth },
+  { href: "/account", label: "Account", icon: IconShield },
+  { href: "/owner/users", label: "Users", icon: IconUsers, owner: true },
+  { href: "/owner/audit", label: "Audit log", icon: IconList, owner: true },
 ];
 
 /** Left vertical menu, after the Figma "Menu Vertical": icon + label, active item filled with the primary colour. */
 export function Sidebar() {
   const path = usePathname();
+  const me = useMe();
+  const isOwner = me.data?.role === "owner";
   return (
     <nav aria-label="Main" className="flex flex-col gap-1 p-3">
-      {ITEMS.map(({ href, label, icon: Icon }) => {
+      {ITEMS.filter((i) => !i.owner || isOwner).map(({ href, label, icon: Icon }) => {
         const active = href === "/" ? path === "/" : path.startsWith(href);
         return (
           <Link
