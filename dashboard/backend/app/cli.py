@@ -1,7 +1,11 @@
-"""Command line: `python -m app.cli create-owner --email you@example.com`.
+"""Command line.
 
-Creates the one owner account. The password is read from the terminal without echo and never printed or logged.
-2FA is set up at the first sign-in in the browser.
+`python -m app.cli create-owner --email you@example.com`: creates the one owner account. The password is read from the
+terminal without echo and never printed or logged. 2FA is set up at the first sign-in in the browser.
+
+`python -m app.cli import-channels --recorder-config <config.yaml> [--po-config <config.json>] [--account-id N]`:
+imports the recorder's channels as ready, and the demo bot's traded channels onto the owner's PO account
+(see app/channels/seed.py). Safe to run twice.
 """
 import argparse
 import getpass
@@ -14,6 +18,7 @@ from . import clock
 from .auth import policy
 from .auth.schemas import InviteIn
 from .auth.security import hash_password
+from .channels.seed import import_channels
 from .db import make_engine
 from .models import AuditLog, User
 from .settings import get_settings
@@ -42,16 +47,36 @@ def _read_password() -> str:
     return first
 
 
+def _database_url() -> str:
+    url = get_settings().database_url
+    if not url:
+        raise SystemExit("DATABASE_URL is not set.")
+    return url
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
     owner = sub.add_parser("create-owner", help="create the owner account (one time)")
     owner.add_argument("--email", required=True)
+    imp = sub.add_parser("import-channels", help="import the recorder's channels and the bot's traded channels")
+    imp.add_argument("--recorder-config", required=True, help="a copy of recorder/config.yaml")
+    imp.add_argument("--po-config", help="a copy of the po-demo config.json (its channels map)")
+    imp.add_argument("--account-id", type=int, help="the owner's PO account to switch the channels on for")
     args = parser.parse_args(argv)
 
-    url = get_settings().database_url
-    if not url:
-        raise SystemExit("DATABASE_URL is not set.")
+    if args.command == "import-channels":
+        engine = make_engine(_database_url())
+        try:
+            with Session(engine, expire_on_commit=False) as db:
+                report = import_channels(db, args.recorder_config, args.po_config, args.account_id)
+        finally:
+            engine.dispose()
+        for line in report.lines():
+            print(line, file=sys.stderr)
+        return 0
+
+    url = _database_url()
     try:
         email = InviteIn(email=args.email).email
     except ValueError:

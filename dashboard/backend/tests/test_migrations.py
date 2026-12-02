@@ -17,7 +17,8 @@ from conftest import make_settings, signed_in
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TABLES_0001 = {"users", "auth_sessions", "po_accounts", "channels", "settings", "audit_log"}
-TABLES = TABLES_0001 | {"invites", "recovery_codes", "login_failures"}
+TABLES_0003 = TABLES_0001 | {"invites", "recovery_codes", "login_failures"}
+TABLES = TABLES_0003 | {"channel_samples", "po_account_channels"}
 COLS_0002 = {"users": {"totp_confirmed_at", "totp_last_step", "disabled_at"},
              "auth_sessions": {"token_hash", "stage", "last_2fa_at", "ip", "user_agent"},
              "audit_log": {"ip", "user_agent"}}
@@ -54,7 +55,7 @@ def test_migrations_up_down_up(engine):
         assert _tables(con) == set()
         command.upgrade(_cfg(con), "head")
         assert _tables(con) == TABLES
-        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0003"
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0004"
     with engine.begin() as con:
         command.downgrade(_cfg(con), "base")
         assert _tables(con) == set()
@@ -76,7 +77,7 @@ def test_0002_up_and_down_keeps_users_and_drops_old_sessions(engine):
                          "VALUES (:u, now() + interval '1 day', now() + interval '2 days')"), {"u": uid})
     with engine.begin() as con:
         command.upgrade(_cfg(con), "0002")
-        assert _tables(con) == TABLES
+        assert _tables(con) == TABLES_0003
         for table, cols in COLS_0002.items():
             assert cols <= _columns(con, table)
         # a session from before 0002 has no token hash, so it cannot survive the upgrade
@@ -124,7 +125,10 @@ def test_schema_defaults_and_constraints(engine):
         assert con.execute(text("SELECT count(*) FROM settings")).scalar() == 0
         assert con.execute(text("SELECT user_id FROM audit_log")).scalar() is None
     for bad in ("INSERT INTO users(email, password_hash, role) VALUES ('x@y.z', 'h', 'admin')",
-                "INSERT INTO channels(chat_id, label) VALUES ('1', 'a'), ('1', 'b')",
+                "INSERT INTO channels(chat_id, peer, label) VALUES ('1', '1', 'a'), ('1', '-1', 'b')",
+                "INSERT INTO channels(peer, label) VALUES ('@a', 'a'), ('@a', 'b')",
+                "INSERT INTO channels(peer, label, status) VALUES ('@a', 'a', 'ready')",
+                "INSERT INTO channels(peer, label, format) VALUES ('@a', 'a', 'other')",
                 "INSERT INTO invites(token_hash, email, expires_at, role) VALUES ('t', 'a@b.c', now(), 'admin')"):
         with pytest.raises(IntegrityError), engine.begin() as con:
             con.execute(text(bad))
@@ -136,7 +140,7 @@ def test_health_with_postgres_reachable(engine, pg_url, tmp_path, po_db, signals
     c = TestClient(signed_in(create_app(make_settings(tmp_path, po_db, signals_db, database_url=pg_url))))
     h = c.get("/api/health").json()
     assert h["status"] == "ok"
-    assert h["postgres"] == {"configured": True, "reachable": True, "migration": "0003"}
+    assert h["postgres"] == {"configured": True, "reachable": True, "migration": "0004"}
 
 
 COLS_0003 = {"session_fingerprint", "session_updated_at", "last_test_at", "last_test_ok", "last_test_balance",
@@ -158,3 +162,42 @@ def test_0003_up_and_down_keeps_accounts(engine):
         assert not COLS_0003 & _columns(con, "po_accounts")
         assert con.execute(text("SELECT label FROM po_accounts")).scalar() == "d"
         assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0002"
+
+
+COLS_0004 = {"peer", "templates", "expiry_s", "max_mg", "unmarked_otc", "incoming_only", "status", "nudge",
+             "created_at", "ready_at", "ready_by", "archived_at"}
+
+
+def test_0004_up_and_down_keeps_channels_and_accounts(engine):
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0003")
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('a@b.c', 'h') RETURNING id")).scalar()
+        con.execute(text("INSERT INTO po_accounts(user_id, label) VALUES (:u, 'd')"), {"u": uid})
+        con.execute(text("INSERT INTO channels(chat_id, label, tz) VALUES ('1940077808', 'Magic', 'UTC-3')"))
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0004")
+        assert _tables(con) == TABLES
+        cols = _columns(con, "channels")
+        assert COLS_0004 <= cols and "enabled" not in cols
+        row = con.execute(text("SELECT chat_id, peer, label, tz, format, status, templates FROM channels")).one()
+        assert tuple(row) == ("1940077808", "1940077808", "Magic", "UTC-3", "generic", "onboarding", [])
+        cid = con.execute(text("INSERT INTO channels(peer, label, status) VALUES ('@x', 'X', 'recording') "
+                               "RETURNING id")).scalar()
+        aid = con.execute(text("SELECT id FROM po_accounts")).scalar()
+        con.execute(text("INSERT INTO po_account_channels(account_id, channel_id) VALUES (:a, :c)"),
+                    {"a": aid, "c": cid})
+        con.execute(text("INSERT INTO channel_samples(channel_id, text, posted_at) VALUES (:c, 'x', now())"),
+                    {"c": cid})
+        con.execute(text("UPDATE channels SET status = 'recording' WHERE chat_id = '1940077808'"))
+    with engine.begin() as con:
+        command.downgrade(_cfg(con), "0003")
+        assert _tables(con) == TABLES_0003
+        cols = _columns(con, "channels")
+        assert not COLS_0004 & cols and "enabled" in cols
+        # the @x channel had no numeric id, which 0003 cannot hold
+        rows = con.execute(text("SELECT chat_id, label, enabled FROM channels")).all()
+        assert [tuple(r) for r in rows] == [("1940077808", "Magic", True)]
+        assert con.execute(text("SELECT label FROM po_accounts")).scalar() == "d"
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "head")
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0004"

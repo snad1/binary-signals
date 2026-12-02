@@ -240,3 +240,95 @@ export interface PoAccountsMeta {
   test_timeout_s: number;
   test_min_interval_s: number;
 }
+
+export type ChannelFormat = "generic" | "po_signal_bot" | "custom";
+export type ChannelStatus = "onboarding" | "recording" | "archived";
+export type UnmarkedOtc = "never" | "weekend" | "always";
+
+export interface Nudge {
+  enabled: boolean;
+  command: string;
+  quiet_min: number;
+  min_gap_min: number;
+}
+
+/** A signal source from /api/channels (global list; only the owner manages it). */
+export interface Channel {
+  id: number;
+  peer: string;
+  chat_id: string | null;
+  label: string;
+  tz: string;
+  format: ChannelFormat;
+  templates: string[];
+  expiry_s: number;
+  max_mg: number;
+  unmarked_otc: UnmarkedOtc;
+  incoming_only: boolean;
+  status: ChannelStatus;
+  is_bot_chat: boolean;
+  tradeable: boolean;
+  nudge: Nudge | null;
+  samples: number;
+  created_at: string;
+  ready_at: string | null;
+  archived_at: string | null;
+}
+
+export interface ChannelsMeta {
+  formats: ChannelFormat[];
+  statuses: ChannelStatus[];
+  min_ready_samples: number;
+  max_sample_len: number;
+  max_samples_per_request: number;
+}
+
+export interface ParsedWhen {
+  utc: string;
+  channel: string;
+}
+
+/** One sample as the recorder's parser read it. */
+export interface ParsedSample {
+  ok: boolean;
+  kind: string;
+  note: string;
+  signals: {
+    asset: string;
+    asset_raw: string;
+    otc: boolean;
+    direction: string;
+    expiry_s: number;
+    entry: ParsedWhen;
+    tz_used: string;
+    martingale: ParsedWhen[];
+    flags: string[];
+  }[];
+  result: { claim: string; step: number | null; asset: string | null } | null;
+  why: string | null;
+}
+
+export interface ChannelSamples {
+  channel_id: number;
+  samples: { id: number | null; text: string; posted_at: string; parsed: ParsedSample }[];
+  parsed_ok: number;
+  needed: number;
+  can_mark_ready: boolean;
+  blockers: string[];
+}
+
+export interface TradingAccount {
+  id: number;
+  label: string;
+  kind: PoKind;
+  enabled: boolean;
+  user_id: number;
+  user_email: string;
+  channel_ids: number[];
+}
+
+export interface ChannelsExport {
+  recorder_yaml: string;
+  po_demo: { account_id: number; account_label: string; user_email: string; channels: Record<string, string>; config_json: string }[];
+  warnings: string[];
+}

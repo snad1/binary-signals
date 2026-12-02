@@ -200,7 +200,7 @@ def auth_app(auth_db_url, tmp_path, po_db, signals_db, clock):
     eng = make_engine(auth_db_url)
     with eng.begin() as con:
         con.execute(text("TRUNCATE users, auth_sessions, invites, recovery_codes, login_failures, audit_log, "
-                         "po_accounts RESTART IDENTITY CASCADE"))
+                         "po_accounts, channels RESTART IDENTITY CASCADE"))
     eng.dispose()
     app = create_app(make_settings(tmp_path, po_db, signals_db, database_url=auth_db_url))
     yield app

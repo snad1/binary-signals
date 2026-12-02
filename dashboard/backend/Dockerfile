@@ -13,6 +13,8 @@ COPY dashboard/backend/requirements.txt ./
 RUN pip install -r requirements.txt
 
 COPY po_demo/*.py ./po_demo/
+# The recorder's parser only (stdlib, no Telegram code), for the channel onboarding preview.
+COPY recorder/bs/__init__.py recorder/bs/parser.py ./recorder/bs/
 COPY dashboard/backend/alembic.ini ./
 COPY dashboard/backend/migrations ./migrations
 COPY dashboard/backend/app ./app
