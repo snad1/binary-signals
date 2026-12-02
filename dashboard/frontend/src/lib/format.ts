@@ -1,0 +1,38 @@
+export function money(x: number | null | undefined): string {
+  if (x === null || x === undefined) return "-";
+  const abs = Math.abs(x).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return `${x < 0 ? "-" : ""}$${abs}`;
+}
+
+export function signedMoney(x: number | null | undefined): string {
+  if (x === null || x === undefined) return "-";
+  return x > 0 ? `+${money(x)}` : money(x);
+}
+
+export function pct(x: number | null | undefined, digits = 0): string {
+  if (x === null || x === undefined) return "-";
+  return `${(x * 100).toFixed(digits)}%`;
+}
+
+export function level(lv: number | null | undefined): string {
+  if (lv === null || lv === undefined) return "-";
+  return lv === 0 ? "direct" : `MG${lv}`;
+}
+
+/** Epoch seconds as "2 Dec 2026, 07:00" in the given zone. */
+export function dateTime(epochS: number | null | undefined, tz: string): string {
+  if (epochS === null || epochS === undefined) return "-";
+  return new Date(epochS * 1000).toLocaleString("en-GB", {
+    timeZone: tz,
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+export function tone(x: number | null | undefined): "success" | "danger" | "neutral" {
+  if (!x) return "neutral";
+  return x > 0 ? "success" : "danger";
+}
