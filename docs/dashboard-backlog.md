@@ -1,0 +1,98 @@
+# Binary-signals dashboard: backlog
+
+Source: Snad's voice note, 2026-12-02. Status: proposal, not started. Each story ships as its own branch and PR
+(x-implement flow), with its own tests run on the server in a scratch copy, never against the live bot.
+
+## Goal
+One web dashboard, hosted on the server through Coolify, that runs and configures the Pocket Option bot and the
+signal recorder: accounts and sessions, channels, money settings, and reports. Nothing is set by editing files
+on the server any more.
+
+## Ground rules (apply to every epic)
+- Secrets (PO session frames, Telegram session, 2FA seeds) are stored encrypted in the database, never shown
+  again after saving, never logged, never sent to the browser.
+- A REAL account can only be added, switched on or have its money settings changed after a 2FA code.
+  The demo lock stays: a session marked demo must prove demo on every connect, or the bot halts it.
+- The live bot keeps running while the dashboard is built. Migration (epic 9) moves it over one step at a time.
+- Each story lists its acceptance tests; a story is done when they pass on the server in a scratch copy.
+
+## Open questions for Snad
+1. Design system: the link to the design files/components to build from.
+2. Stack: proposed Next.js (frontend) + FastAPI (backend) + Postgres, like the Nidlo apps. OK, or another?
+3. Domain/subdomain for the dashboard on Coolify.
+4. Users: who besides you gets an account, and can they add REAL Pocket Option accounts?
+
+---
+
+## Epic 1: Foundations
+- 1.1 Repo layout `dashboard/` (frontend + backend), Dockerfiles, Coolify app, health endpoint.
+  Done when: Coolify deploys a "hello" build over HTTPS on the chosen domain.
+- 1.2 Database and migrations (users, sessions, PO accounts, channels, settings, audit log).
+  Done when: migrations run up and down on an empty test DB.
+- 1.3 Read-only import of the existing data (`po_demo.db`, `signals.db`) into reporting tables, or direct
+  read-only access. Done when: the dashboard shows today's ladders matching the 07:00 report numbers.
+
+## Epic 2: Users, login and 2FA
+- 2.1 Sign up by invite, login with email + password (hashed).
+- 2.2 TOTP 2FA (authenticator app) with recovery codes; required for every user.
+- 2.3 Sessions: idle timeout 30 days, sliding (each visit refreshes it), hard limit 90 days whatever happens.
+  Done when: tests show a session dies after 30 idle days and after 90 days even if active.
+- 2.4 Step-up 2FA: sensitive actions (add or change a PO session, switch REAL on, change money settings,
+  delete a channel, add a user) ask for a fresh 2FA code if the last one is older than a set time.
+- 2.5 Roles: owner (you) and user. The owner can create users, attach PO accounts to them, and see everything.
+- 2.6 Audit log of every sensitive action (who, what, when), visible to the owner.
+
+## Epic 3: Pocket Option accounts and sessions
+- 3.1 Add a PO account per user: label, DEMO or REAL, session frame pasted once (encrypted, never shown again).
+- 3.2 Endpoint settings per account: socket URLs for demo and real, with the known defaults pre-filled
+  (`demo-api-eu.po.market`, fallback `try-demo-eu.po.market`; real endpoints added once confirmed).
+- 3.3 "Test connection" button: connect-only check (login, read balance, demo flag), no order. Shows result.
+- 3.4 Several accounts per user, each on or off. The bot runs one worker per active account.
+- 3.5 REAL accounts: off by default, switched on only with step-up 2FA and a typed confirmation.
+
+## Epic 4: Channels and signal sources
+- 4.1 List of channels/sources with on/off per PO account (today: PocketSignals, Magic Trader on; Evelyn x2,
+  Lorenzo off).
+- 4.2 Add a channel: Telegram link or id, timezone, format. The recorder starts reading it.
+- 4.3 New-channel onboarding: if the format is unknown, collect sample messages (pasted in the dashboard or
+  forwarded in Telegram), build and test the parser, then mark the channel ready. Until then it is recorded
+  but not traded.
+- 4.4 Remove or archive a channel (data kept).
+- 4.5 PocketSignals /start nudge settings (quiet time, gap) per bot chat.
+
+## Epic 5: Money and Martingale settings
+Per PO account, all editable (step-up 2FA for REAL):
+- 5.1 Base stake, expiry, max Martingale levels.
+- 5.2 Minimum payout to start (now 70%), hold-below payout mid-ladder (now 70%) and hold time limit (now 24 h).
+- 5.3 Caps: max cost of one full ladder, max open exposure, daily loss stop, daily profit target.
+- 5.4 Live preview: the stake table for the chosen payout and levels, and what a full loss costs, before saving.
+- 5.5 Settings changes apply to new ladders only; running ladders finish on the settings they started with.
+
+## Epic 6: Live view
+- 6.1 Bot status per account: connected, demo verified, balance, last heartbeat, HALT state.
+- 6.2 Running and scheduled ladders: asset, direction, level, stake, payout, time to result.
+- 6.3 Controls: pause/resume new ladders, stop after current ladders, clear HALT (step-up 2FA).
+
+## Epic 7: Analytics and reports
+- 7.1 Date ranges: today, yesterday, last 7 days, last 30 days, all time, custom from/to (date and time).
+- 7.2 Summary: start and end balance, P&L, ladders won, full losses, wins per level, deepest Martingale,
+  biggest stake, most in one ladder, biggest drop, first-entry win rate vs break-even.
+- 7.3 Per channel and per asset tables, with skipped signals (late, not on PO, low payout).
+- 7.4 Charts: balance over time, P&L per day, wins per level, payout vs first-entry win rate.
+- 7.5 Signal learning: which signal features (payout, accuracy claim, asset type, hour, direction) went with
+  wins or losses, with sample sizes and confidence, so we can see false positives and negatives.
+- 7.6 Export CSV; the 07:00 Telegram report reads the same numbers.
+
+## Epic 8: Bot changes to run from the dashboard
+- 8.1 The bot reads accounts, channels and settings from the dashboard DB instead of `config.json`.
+- 8.2 One worker per active PO account, isolated (a fault or HALT in one does not stop the others).
+- 8.3 Settings reload without a restart; running ladders are never cut.
+
+## Epic 9: Migration and hosting
+- 9.1 Move the current demo account, channels and settings into the dashboard.
+- 9.2 Run old and new side by side read-only, compare numbers, then switch the bot to dashboard config.
+- 9.3 Backups of the dashboard DB, and a rollback path to the current `config.json` bot.
+
+## Suggested order
+1 -> 2 -> 3.1-3.3 -> 7.1-7.3 (first useful release: login and reports) -> 4 -> 5 -> 6 -> 8 -> 9
+-> 3.4-3.5 and 7.4-7.6.
