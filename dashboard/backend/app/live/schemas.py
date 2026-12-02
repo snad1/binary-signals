@@ -1,0 +1,140 @@
+"""Request and response models of /api/live (Epic 6)."""
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+
+class Hold(BaseModel):
+    level: int
+    payout_pct: float | None
+    below_pct: float
+
+
+class InFlight(BaseModel):
+    level: int
+    attempt: int
+    stake: float | None
+    payout_pct: float | None
+    status: str | None
+    open_utc: float | None
+    expected_close_utc: float | None
+
+
+class NextLevel(BaseModel):
+    level: int
+    stake: float
+    payout_pct: float | None
+    # what the ladder has staked in total once this level is placed
+    staked_after: float
+
+
+class LiveLadder(BaseModel):
+    id: int
+    status: str
+    asset: str | None
+    direction: str | None
+    channel: str | None
+    created_utc: float | None
+    entry_utc: float | None
+    started_utc: float | None
+    payout_at_entry: float | None
+    level: int
+    attempt: int
+    max_level: int
+    base_stake: float
+    order: InFlight | None
+    holding: Hold | None
+    note: str | None
+    staked: float
+    lost: float
+    next: NextLevel | None
+
+
+class RecentLadder(BaseModel):
+    id: int
+    status: str
+    asset: str | None
+    direction: str | None
+    channel: str | None
+    entry_utc: float | None
+    ended_utc: float | None
+    final_level: int | None
+    pnl: float | None
+    payout_at_entry: float | None
+    note: str | None
+    orders: int
+    staked: float
+    biggest_stake: float | None
+
+
+class Balance(BaseModel):
+    value: float
+    at: float | None
+
+
+class Today(BaseModel):
+    date: str
+    ladders: int
+    pnl: float
+
+
+class BotStatus(BaseModel):
+    last_activity_utc: float | None
+    last_activity: str | None
+    heartbeat_utc: float | None
+    halted: bool
+    balance: Balance | None
+    running: int
+    scheduled: int
+    today: Today
+    newest_signal_utc: float | None
+    signals_readable: bool
+    stale: bool
+    stale_after_min: float
+
+
+class LiveOut(BaseModel):
+    generated_at: float
+    data_as_of: float | None
+    signals_as_of: float | None
+    max_age_s: float
+    status: BotStatus
+    running: list[LiveLadder]
+    recent: list[RecentLadder]
+
+
+class ControlState(BaseModel):
+    new_ladders: Literal["allowed", "paused"]
+    stop_after_current: bool
+    halt_clear_requested_at: datetime | None
+
+
+class AccountControl(BaseModel):
+    account_id: int
+    label: str
+    kind: str
+    enabled: bool
+    user_email: str
+    balance: float | None
+    balance_at: datetime | None
+    version: int
+    state: ControlState
+    updated_at: datetime | None
+    updated_by: str | None
+    applied_at: datetime | None
+
+
+class ControlIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["pause", "resume", "stop_after_current", "clear_halt"]
+
+
+class ControlVersion(BaseModel):
+    version: int
+    action: str
+    state: ControlState
+    created_at: datetime
+    created_by: str | None
+    applied_at: datetime | None

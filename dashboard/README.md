@@ -1,11 +1,11 @@
 # binary-signals dashboard
 
 Web dashboard for the Pocket Option DEMO bot and the signal recorder. Epics 1 (foundations), 2 (users, login,
-2FA), 3 (Pocket Option accounts), 4 (channels) and 5 (money settings) of
+2FA), 3 (Pocket Option accounts), 4 (channels), 5 (money settings) and 6 (live view) of
 [docs/dashboard-backlog.md](../docs/dashboard-backlog.md): read-only reports, a health page, invite-only accounts with
 required TOTP 2FA, per-user Pocket Option accounts with encrypted sessions, the channel list with onboarding and
-per-account trading switches, versioned money and Martingale settings per account with a live stake preview, and the
-Postgres schema the later epics build on.
+per-account trading switches, versioned money and Martingale settings per account with a live stake preview, a live
+view of the bot with recorded pause/resume/stop/clear-HALT requests, and the Postgres schema the later epics build on.
 
 ## Layout
 
@@ -57,6 +57,10 @@ package's empty `__init__.py`) so the channel onboarding preview parses samples 
   `GET /{account_id}/history`, `POST /{account_id}/preview` (`{"values": {...}, "payout_pct": 85}`),
   `PUT /{account_id}` (`{"values": {...}, "expected_version": N, "confirm": "<label>"}`; REAL: step-up, and `confirm`
   when the change raises risk). See "Money settings" below.
+- Live view (`/api/live`, owner only): `GET` (bot status, running and scheduled ladders, last 20 finished ladders),
+  `GET /accounts` (every PO account with its desired control state), `POST /accounts/{id}/control`
+  (`{"action": "pause" | "resume" | "stop_after_current" | "clear_halt"}`), `GET /accounts/{id}/history`. See
+  "Live view" below.
 
 Errors from the auth layer are `{"detail": "<plain message>", "code": "<machine code>"}`; the frontend reacts to
 the code (`not_authenticated`, `session_expired`, `mfa_required`, `enrol_required`, `step_up_required`,
@@ -245,6 +249,41 @@ Martingale depth, the payout rules and the caps. Nothing here reaches the bot ye
 - **Audit**: `money_settings_saved` (account, kind, account's user, version, changed keys, before and after values,
   risk-raising keys) and `money_settings_imported` from the CLI. The values are not secret.
 
+## Live view (Epic 6)
+
+Page "Live" (`/live`, next to Overview). Owner only, like the other bot figures: the live bot's data belongs to the
+owner until each account runs its own bot (Epic 8); other users see a note and the API answers them 403.
+
+- **Freshness**: the page polls every 10 s and shows "Data as of hh:mm:ss" (the time of the copy it read). The backend
+  keeps a second copy of `po_demo.db` just for this page, refreshed at most every `LIVE_SNAPSHOT_MAX_AGE_S` (10 s), with
+  the same read-only backup as the summary copy, which stays at `SNAPSHOT_MAX_AGE_S` (60 s): the Live page never makes
+  the summary copy refresh. A test runs a writer with busy timeout 0 against the fixture db while the endpoint copies
+  on every request: zero write errors. The newest signal time comes from the regular 60 s `signals.db` copy.
+- **Status card**: last bot activity (newest of: order opened, order closed, ladder created, started or ended, signal
+  seen, and a `heartbeat_utc` meta key if the bot ever writes one; today it writes none, only `last_signal_id`), the
+  HALT file in the mounted data dir, the newest `balance_before` of the bot's orders plus the last connection-test
+  balance of the selected account, running and scheduled ladders, and today's (UTC) ladders and P&L with the
+  summary's per-day rule (a ladder counts on the day of its aligned entry once it finished or has a P&L).
+- **Stale**: the page warns when a signal from a channel the bot copies (the chats in its `signals_seen`) was stored by
+  the recorder after the bot's last activity, that signal is at least 60 s old, and the bot has done nothing for
+  `LIVE_STALE_AFTER_MIN` (15) minutes. A quiet bot with no new signal is not stale.
+- **Running and scheduled ladders**: asset, direction, channel, current level, stake and payout of the order in flight,
+  payout at entry, open time and expected close with a countdown in the browser (on the server's clock), the hold
+  state from the bot's note (`holding at level N: payout X% < 70%`), what the ladder has staked so far, and what the
+  next level would cost: computed with `po_demo.mg` by replaying the lost levels with their payouts, the same way the
+  bot sizes them, at the newest known payout (a test checks it against `mg.ladder` for 70 to 92 % and every level).
+  Base stake and Martingale depth are po_demo's defaults (1.00 and 7), which the live bot runs today. The last 20
+  finished ladders follow with result, level, staked and P&L.
+- **Controls**: Pause new ladders, Stop after current ladders (also pauses new ones), Resume (undoes both), Clear HALT.
+  The bot cannot read the dashboard yet, so each is stored as the account's desired state (`bot_controls`, one
+  version per change, the newest is current) with history and an audit row; nothing is written to the bot's files and
+  there is no write mount. The page says so: "Takes effect when the bot reads the dashboard (Epic 8). Until then use
+  the server." Pause and stop need a normal session on a DEMO account; resume and clear HALT need step-up 2FA; on a
+  REAL account all of them need step-up. Repeating the current state writes nothing; every clear-HALT request is
+  recorded. `applied_at` stays empty until Epic 8's bot sets it.
+- **Audit**: `bot_control_pause`, `_resume`, `_stop_after_current`, `_clear_halt` with account, kind, the account's
+  user, version, whether the HALT file was present, and the state before and after.
+
 ## Reading the bots' live SQLite safely
 
 `po_demo.db` and `signals.db` are WAL databases written all the time by other users (`po-demo`, `root`). The
@@ -284,6 +323,8 @@ Backend:
 | `SIGNALS_DB` | `/data/binary-signals/signals.db` | recorder database (read-only) |
 | `SNAPSHOT_DIR` | `/tmp/bsdash-snapshots` | where the copies live |
 | `SNAPSHOT_MAX_AGE_S` | `60` | refresh interval |
+| `LIVE_SNAPSHOT_MAX_AGE_S` | `10` | refresh interval of the Live page's own `po_demo.db` copy |
+| `LIVE_STALE_AFTER_MIN` | `15` | minutes without bot activity, while a signal waits, before the Live page says stale |
 | `APP_ENV` | `production` | `production` hides `/api/docs` and `/api/openapi.json` and requires `DASHBOARD_SECRET_KEY` |
 | `PO_ENDPOINT_DOMAINS` | `po.market,pocketoption.com` | domains (and their subdomains) a Pocket Option socket URL may use |
 | `PO_DEMO_SSID_PATH` | unset | read-only path to the demo bot's session file; when set, testing that session is refused |
@@ -360,7 +401,9 @@ expiry, Martingale levels, OTC rule, incoming only), status, nudge and ready/arc
 drops the unused `enabled` column, and adds `channel_samples` and `po_account_channels`; its downgrade puts `enabled`
 back (true for `recording`) and deletes channels without a numeric id. `0005` adds `money_settings` (one row per saved
 version of an account's money settings, cascade-deleted with the account); it changes no existing rows, and its
-downgrade drops the table with every saved version. Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
+downgrade drops the table with every saved version. `0006` adds `bot_controls` (one row per recorded pause, resume,
+stop or clear-HALT request of an account, cascade-deleted with the account); it changes no existing rows, and its
+downgrade drops the table with the whole control history. Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
 only. The `settings` key/value table from `0001` stays unused.
 
 ## Deploying with Coolify (binary.snadstudio.com)
@@ -376,7 +419,7 @@ only. The `settings` key/value table from `0001` stays unused.
 4. Deploy, then create the owner once, in the backend container (Coolify terminal, or
    `docker exec -it <backend container> python -m app.cli create-owner --email you@example.com`). The password is
    asked twice and not echoed. Sign in at `/login`, scan the QR code, save the recovery codes.
-5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0005`.
+5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0006`.
 6. Compare Overview > "All time" with the latest 07:00 report: the report is all-time, so the numbers should match
    (up to the ladders that finished between 07:00 and now).
 

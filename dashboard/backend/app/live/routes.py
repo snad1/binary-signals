@@ -1,0 +1,112 @@
+"""/api/live: the demo bot's live view and the desired control state per PO account (Epic 6).
+
+Owner only, like the other bot figures: the live bot's data belongs to the owner until each account runs its own
+bot (Epic 8). Bot data comes from a separate po_demo.db snapshot refreshed at most every LIVE_SNAPSHOT_MAX_AGE_S
+(10 s); the summary keeps its own 60 s copy. The newest signal time comes from the regular signals.db snapshot.
+Controls are recorded in Postgres only; nothing is written to the bot's files.
+"""
+import time
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from sqlalchemy import case, select
+from sqlalchemy.orm import Session, aliased
+
+from ..auth.core import AuthError, audit
+from ..auth.deps import DB, ClientInfo, OwnerAuth, check_recent_2fa, require_owner
+from ..models import BotControl, PoAccount, User
+from ..snapshot import Snapshot, SourceUnavailable
+from . import controls
+from . import status as st
+from .schemas import AccountControl, ControlIn, ControlState, ControlVersion, LiveOut
+
+router = APIRouter(prefix="/api/live", tags=["live"])
+
+
+@router.get("", response_model=LiveOut, dependencies=[Depends(require_owner)])
+def live(request: Request) -> LiveOut:
+    """Bot status, running and scheduled ladders, the last finished ones."""
+    settings = request.app.state.settings
+    po: Snapshot = request.app.state.po_live
+    try:
+        po_path = po.get()
+    except SourceUnavailable:
+        raise HTTPException(503, "The bot data is not readable right now; see /api/health") from None
+    sig: Snapshot = request.app.state.signals
+    try:
+        sig_path = sig.get()
+    except SourceUnavailable:
+        sig_path = None
+    body = st.build(po_path, sig_path, st.halted(settings.po_demo_db), settings.live_stale_after_min * 60.0,
+                    now=time.time())
+    return LiveOut(**body, data_as_of=po.status().snapshot_at,
+                   signals_as_of=sig.status().snapshot_at if sig_path else None, max_age_s=po.max_age_s)
+
+
+def _email(db: Session, user_id: int | None) -> str | None:
+    return db.scalar(select(User.email).where(User.id == user_id)) if user_id is not None else None
+
+
+def _out(db: Session, a: PoAccount, email: str) -> AccountControl:
+    row = controls.latest(db, a.id)
+    ok = bool(a.last_test_ok)
+    return AccountControl(
+        account_id=a.id, label=a.label, kind=a.kind, enabled=a.enabled, user_email=email,
+        balance=a.last_test_balance if ok else None, balance_at=a.last_test_at if ok else None,
+        version=row.version if row else 0, state=ControlState(**controls.state(row)),
+        updated_at=row.created_at if row else None, updated_by=_email(db, row.created_by) if row else None,
+        applied_at=row.applied_at if row else None)
+
+
+def _load(db: Session, account_id: int, lock: bool = False) -> tuple[PoAccount, str]:
+    q = select(PoAccount, User.email).join(User, User.id == PoAccount.user_id).where(PoAccount.id == account_id)
+    row = db.execute(q.with_for_update(of=PoAccount) if lock else q).first()
+    if row is None:
+        raise AuthError(404, "not_found", "No such Pocket Option account.")
+    return row[0], row[1]
+
+
+@router.get("/accounts", response_model=list[AccountControl])
+def accounts(auth: OwnerAuth, db: DB) -> list[AccountControl]:
+    """Every PO account with its desired control state; the owner's own accounts first."""
+    mine = case((PoAccount.user_id == auth.user.id, 0), else_=1)
+    rows = db.execute(select(PoAccount, User.email).join(User, User.id == PoAccount.user_id)
+                      .order_by(mine, PoAccount.id)).all()
+    return [_out(db, a, email) for a, email in rows]
+
+
+def _plain(v):
+    return v.isoformat() if hasattr(v, "isoformat") else v
+
+
+@router.post("/accounts/{account_id}/control", response_model=AccountControl)
+def set_control(account_id: int, body: ControlIn, request: Request, auth: OwnerAuth, db: DB,
+                client: ClientInfo) -> AccountControl:
+    """Records a pause / resume / stop-after-current / clear-HALT request as the account's next version.
+    Step-up 2FA for resume and clear-HALT, and for every action on a REAL account. Repeating the current state
+    writes nothing."""
+    a, email = _load(db, account_id, lock=True)
+    if controls.needs_step_up(body.action, a.kind):
+        check_recent_2fa(auth)
+    last = controls.latest(db, a.id)
+    old = controls.state(last)
+    new = controls.apply(old, body.action)
+    if controls.is_noop(old, new, body.action):
+        return _out(db, a, email)
+    row = controls.add_version(db, a.id, body.action, new, auth.user.id)
+    halt_present = st.halted(request.app.state.settings.po_demo_db)
+    audit(db, f"bot_control_{body.action}", client, auth.user.id, account=a.id, kind=a.kind, account_user=a.user_id,
+          version=row.version, halt_file_present=halt_present,
+          before={k: _plain(v) for k, v in old.items()}, after={k: _plain(v) for k, v in new.items()})
+    db.commit()
+    return _out(db, a, email)
+
+
+@router.get("/accounts/{account_id}/history", response_model=list[ControlVersion])
+def history(account_id: int, auth: OwnerAuth, db: DB) -> list[ControlVersion]:
+    """Every recorded control request, newest first."""
+    a, _ = _load(db, account_id)
+    by = aliased(User)
+    rows = db.execute(select(BotControl, by.email).outerjoin(by, by.id == BotControl.created_by)
+                      .where(BotControl.account_id == a.id).order_by(BotControl.version.desc())).all()
+    return [ControlVersion(version=r.version, action=r.action, state=ControlState(**controls.state(r)),
+                           created_at=r.created_at, created_by=email, applied_at=r.applied_at) for r, email in rows]

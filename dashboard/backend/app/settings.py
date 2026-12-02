@@ -9,7 +9,8 @@ MIN_SECRET_KEY_LEN = 32
 class Settings(BaseSettings):
     """DATABASE_URL, PO_DEMO_DB, SIGNALS_DB, SNAPSHOT_DIR, SNAPSHOT_MAX_AGE_S, APP_ENV, DASHBOARD_SECRET_KEY,
     COOKIE_SECURE, TRUST_FORWARDED_FOR, PO_ENDPOINT_DOMAINS, PO_DEMO_SSID_PATH, PO_TEST_TIMEOUT_S,
-    PO_TEST_MIN_INTERVAL_S, CHANNEL_READY_MIN_SAMPLES, CHANNEL_MAX_SAMPLES."""
+    PO_TEST_MIN_INTERVAL_S, CHANNEL_READY_MIN_SAMPLES, CHANNEL_MAX_SAMPLES, LIVE_SNAPSHOT_MAX_AGE_S,
+    LIVE_STALE_AFTER_MIN."""
 
     model_config = SettingsConfigDict(extra="ignore")
 
@@ -18,6 +19,10 @@ class Settings(BaseSettings):
     signals_db: str = "/data/binary-signals/signals.db"
     snapshot_dir: str = "/tmp/bsdash-snapshots"
     snapshot_max_age_s: float = 60.0
+    # The Live page keeps its own copy of po_demo.db, refreshed this often; the summary copy stays on the 60 s one.
+    live_snapshot_max_age_s: float = 10.0
+    # The Live page warns when the bot did nothing for this long while a signal it should have seen is waiting.
+    live_stale_after_min: float = 15.0
     app_env: str = "production"
     # Encrypts TOTP secrets at rest (and later the PO session frames). Required in production.
     dashboard_secret_key: str | None = None

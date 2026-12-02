@@ -1,11 +1,10 @@
-"""FastAPI app: auth (Epic 2), Pocket Option accounts (Epic 3), channels (Epic 4), money settings (Epic 5),
-/api/healthz (open liveness), /api/health and /api/summary (owner only).
+"""FastAPI app: auth (Epic 2), Pocket Option accounts (Epic 3), channels (Epic 4), money settings (Epic 5), live
+view and controls (Epic 6), /api/healthz (open liveness), /api/health and /api/summary (owner only).
 
 Read-only over the bots' data. Start with `uvicorn --factory app.main:create_app`.
 """
 import dataclasses
 import logging
-import os
 import secrets
 import time
 
@@ -23,6 +22,8 @@ from .auth.deps import auth_error_handler, csrf_guard, require_owner, validation
 from .auth.security import SecretBox
 from .channels import routes as channels
 from .db import Database
+from .live import routes as live
+from .live.status import halted as halt_file_exists
 from .money import routes as money
 from .schemas import Health, Liveness, Summary
 from .settings import MIN_SECRET_KEY_LEN, Settings, get_settings
@@ -60,6 +61,9 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.state.po_connect = None
     app.state.po = Snapshot("po_demo", settings.po_demo_db, settings.snapshot_dir, settings.snapshot_max_age_s)
     app.state.signals = Snapshot("signals", settings.signals_db, settings.snapshot_dir, settings.snapshot_max_age_s)
+    # the Live page's own copy, so its 10 s refresh never makes the summary copy refresh more often
+    app.state.po_live = Snapshot("po_demo_live", settings.po_demo_db, settings.snapshot_dir,
+                                 settings.live_snapshot_max_age_s)
     app.state.db = Database(settings.database_url)
     app.state.sessionmaker = (sessionmaker(app.state.db.engine, expire_on_commit=False)
                               if app.state.db.engine is not None else None)
@@ -72,9 +76,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(accounts.router)
     app.include_router(channels.router)
     app.include_router(money.router)
+    app.include_router(live.router)
 
     def halted() -> bool:
-        return os.path.exists(os.path.join(os.path.dirname(os.path.abspath(settings.po_demo_db)), "HALT"))
+        return halt_file_exists(settings.po_demo_db)
 
     @app.get("/api/healthz", response_model=Liveness)
     def healthz() -> Liveness:
