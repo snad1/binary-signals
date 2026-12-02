@@ -1,0 +1,83 @@
+/*
+ * Design tokens: Snad's Figma "Whissla Design System", dark by default.
+ * Primary is the Complementary Blue scale (Snad's choice over the Figma turquoise); turquoise is kept for success.
+ * This is the only place colours, type sizes, radii and shadows are defined (W-NEXT-10).
+ */
+@theme {
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-black: #000000;
+
+  /* Complementary Colors/Blue */
+  --color-primary-05: #ebf6ff;
+  --color-primary-1: #d7edff;
+  --color-primary-2: #aedcff;
+  --color-primary-3: #86caff;
+  --color-primary-4: #5db9ff;
+  --color-primary: #35a7ff;
+  --color-primary-hover: #2a87ce;
+  --color-primary-pressed: #20679e;
+  --color-primary-8: #15476d;
+  --color-primary-85: #103755;
+  --color-primary-9: #0b273d;
+  --color-primary-95: #051724;
+
+  /* Main Colors/Gray, used as dark neutrals */
+  --color-page: #0b0b0b;
+  --color-sunken: #070707;
+  --color-surface: #292929;
+  --color-surface-raised: #464646;
+  --color-border: #464646;
+  --color-border-subtle: #292929;
+  --color-fg: #e6e6e6;
+  --color-muted: #9f9f9f;
+  --color-subtle: #737373;
+  --color-disabled: #646464;
+
+  /* Main Colors/Turquoise as success */
+  --color-success: #7ab1b9;
+  --color-success-strong: #397a84;
+  --color-success-bg: #0f383f;
+
+  /* Complementary Colors/Red as danger */
+  --color-danger: #ff5964;
+  --color-danger-strong: #d64751;
+  --color-danger-bg: #45090d;
+
+  /* Complementary Colors/Yellow as warning */
+  --color-warning: #ffe74c;
+  --color-warning-strong: #a7972e;
+  --color-warning-bg: #393208;
+
+  --font-sans: var(--font-open-sans), ui-sans-serif, system-ui, sans-serif;
+  --font-display: var(--font-maven-pro), var(--font-open-sans), ui-sans-serif, sans-serif;
+
+  /* Figma type scale: H0 48 / H1 36 / H2 28 / H3 22 / H4 20 / P3 16 / P1 14 / P2 12 / P4 10 */
+  --text-h0: 48px;
+  --text-h0--line-height: 1.1;
+  --text-h1: 36px;
+  --text-h1--line-height: 1.15;
+  --text-h2: 28px;
+  --text-h2--line-height: 1.2;
+  --text-h3: 22px;
+  --text-h3--line-height: 1.3;
+  --text-h4: 20px;
+  --text-h4--line-height: 1.35;
+  --text-p3: 16px;
+  --text-p3--line-height: 1.5;
+  --text-p1: 14px;
+  --text-p1--line-height: 1.5;
+  --text-p2: 12px;
+  --text-p2--line-height: 1.4;
+  --text-p4: 10px;
+  --text-p4--line-height: 1.4;
+
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 12px;
+
+  /* Figma Gray/2px, 4px, 6px drop shadows, darkened so they still read on a black page */
+  --shadow-soft-sm: 0 2px 4px rgb(0 0 0 / 0.35);
+  --shadow-soft: 0 4px 8px rgb(0 0 0 / 0.35);
+  --shadow-soft-lg: 0 6px 12px rgb(0 0 0 / 0.4);
+}

@@ -1,0 +1,54 @@
+# binary-signals dashboard, for Coolify (Docker Compose build pack).
+# Coolify: base directory "/", compose file "/dashboard/docker-compose.yml". Only `frontend` gets a domain;
+# backend and postgres stay on the internal network. Do not attach a public domain before login (Epic 2).
+services:
+  frontend:
+    build:
+      context: ./frontend
+    environment:
+      BACKEND_URL: http://backend:8000
+    expose:
+      - "3000"
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
+  backend:
+    build:
+      context: ..
+      dockerfile: dashboard/backend/Dockerfile
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+psycopg://bsdash:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/bsdash
+      PO_DEMO_DB: /data/po-demo/po_demo.db
+      SIGNALS_DB: /data/binary-signals/signals.db
+      SNAPSHOT_MAX_AGE_S: "60"
+    volumes:
+      # Read-only: the dashboard copies these into its own /tmp and never writes to the bots' files.
+      - ${PO_DEMO_DATA_DIR:-/opt/po-demo/data}:/data/po-demo:ro
+      - ${SIGNALS_DATA_DIR:-/opt/binary-signals/data}:/data/binary-signals:ro
+    expose:
+      - "8000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: bsdash
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}
+      POSTGRES_DB: bsdash
+    volumes:
+      - bsdash-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U bsdash -d bsdash"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+
+volumes:
+  bsdash-pg:

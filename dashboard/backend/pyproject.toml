@@ -1,0 +1,20 @@
+[project]
+name = "bsdash-backend"
+version = "0.1.0"
+requires-python = ">=3.12"
+
+[tool.ruff]
+line-length = 120
+target-version = "py312"
+extend-exclude = ["migrations/script.py.mako"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["app", "po_demo", "conftest"]
+
+[tool.pytest.ini_options]
+# ../.. is the repo root, so `po_demo` imports from the same source the bot runs
+pythonpath = [".", "../.."]
+testpaths = ["tests"]
