@@ -5,13 +5,14 @@ import { usePathname } from "next/navigation";
 import type { ComponentType, SVGProps } from "react";
 
 import { useMe } from "./AuthGate";
-import { IconHealth, IconList, IconOverview, IconShield, IconSignal, IconUsers, IconWallet } from "./icons";
+import { IconCoins, IconHealth, IconList, IconOverview, IconShield, IconSignal, IconUsers, IconWallet } from "./icons";
 
 type Item = { href: string; label: string; icon: ComponentType<SVGProps<SVGSVGElement>>; owner?: boolean };
 
 const ITEMS: Item[] = [
   { href: "/", label: "Overview", icon: IconOverview },   // owner-only data until Epic 3; others see a note
   { href: "/po-accounts", label: "PO accounts", icon: IconWallet },
+  { href: "/money", label: "Money", icon: IconCoins },
   { href: "/channels", label: "Channels", icon: IconSignal },
   { href: "/health", label: "Health", icon: IconHealth, owner: true },
   { href: "/account", label: "Account", icon: IconShield },

@@ -18,7 +18,9 @@ from conftest import make_settings, signed_in
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TABLES_0001 = {"users", "auth_sessions", "po_accounts", "channels", "settings", "audit_log"}
 TABLES_0003 = TABLES_0001 | {"invites", "recovery_codes", "login_failures"}
-TABLES = TABLES_0003 | {"channel_samples", "po_account_channels"}
+TABLES_0004 = TABLES_0003 | {"channel_samples", "po_account_channels"}
+TABLES = TABLES_0004 | {"money_settings"}
+HEAD = "0005"
 COLS_0002 = {"users": {"totp_confirmed_at", "totp_last_step", "disabled_at"},
              "auth_sessions": {"token_hash", "stage", "last_2fa_at", "ip", "user_agent"},
              "audit_log": {"ip", "user_agent"}}
@@ -55,7 +57,7 @@ def test_migrations_up_down_up(engine):
         assert _tables(con) == set()
         command.upgrade(_cfg(con), "head")
         assert _tables(con) == TABLES
-        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0004"
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD
     with engine.begin() as con:
         command.downgrade(_cfg(con), "base")
         assert _tables(con) == set()
@@ -140,7 +142,7 @@ def test_health_with_postgres_reachable(engine, pg_url, tmp_path, po_db, signals
     c = TestClient(signed_in(create_app(make_settings(tmp_path, po_db, signals_db, database_url=pg_url))))
     h = c.get("/api/health").json()
     assert h["status"] == "ok"
-    assert h["postgres"] == {"configured": True, "reachable": True, "migration": "0004"}
+    assert h["postgres"] == {"configured": True, "reachable": True, "migration": HEAD}
 
 
 COLS_0003 = {"session_fingerprint", "session_updated_at", "last_test_at", "last_test_ok", "last_test_balance",
@@ -176,7 +178,7 @@ def test_0004_up_and_down_keeps_channels_and_accounts(engine):
         con.execute(text("INSERT INTO channels(chat_id, label, tz) VALUES ('1940077808', 'Magic', 'UTC-3')"))
     with engine.begin() as con:
         command.upgrade(_cfg(con), "0004")
-        assert _tables(con) == TABLES
+        assert _tables(con) == TABLES_0004
         cols = _columns(con, "channels")
         assert COLS_0004 <= cols and "enabled" not in cols
         row = con.execute(text("SELECT chat_id, peer, label, tz, format, status, templates FROM channels")).one()
@@ -200,4 +202,33 @@ def test_0004_up_and_down_keeps_channels_and_accounts(engine):
         assert con.execute(text("SELECT label FROM po_accounts")).scalar() == "d"
     with engine.begin() as con:
         command.upgrade(_cfg(con), "head")
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD
+
+
+def test_0005_up_and_down_keeps_accounts(engine):
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0004")
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('a@b.c', 'h') RETURNING id")).scalar()
+        aid = con.execute(text("INSERT INTO po_accounts(user_id, label) VALUES (:u, 'd') RETURNING id"),
+                          {"u": uid}).scalar()
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0005")
+        assert _tables(con) == TABLES
+        assert con.execute(text("SELECT count(*) FROM money_settings")).scalar() == 0
+        row = con.execute(text("INSERT INTO money_settings(account_id, version, data) VALUES (:a, 1, '{}') "
+                               "RETURNING source, changed, created_at IS NOT NULL AS stamped"), {"a": aid}).one()
+        assert tuple(row) == ("dashboard", [], True)
+    for bad in ("INSERT INTO money_settings(account_id, version, data) VALUES (:a, 1, '{}')",
+                "INSERT INTO money_settings(account_id, version, data, source) VALUES (:a, 2, '{}', 'other')"):
+        with pytest.raises(IntegrityError), engine.begin() as con:
+            con.execute(text(bad), {"a": aid})
+    with engine.begin() as con:
+        con.execute(text("DELETE FROM users WHERE id = :u"), {"u": uid})
+        assert con.execute(text("SELECT count(*) FROM money_settings")).scalar() == 0
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('a@b.c', 'h') RETURNING id")).scalar()
+        con.execute(text("INSERT INTO po_accounts(user_id, label) VALUES (:u, 'e')"), {"u": uid})
+    with engine.begin() as con:
+        command.downgrade(_cfg(con), "0004")
+        assert _tables(con) == TABLES_0004
+        assert con.execute(text("SELECT label FROM po_accounts")).scalar() == "e"
         assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0004"

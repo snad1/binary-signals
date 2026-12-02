@@ -6,6 +6,9 @@ terminal without echo and never printed or logged. 2FA is set up at the first si
 `python -m app.cli import-channels --recorder-config <config.yaml> [--po-config <config.json>] [--account-id N]`:
 imports the recorder's channels as ready, and the demo bot's traded channels onto the owner's PO account
 (see app/channels/seed.py). Safe to run twice.
+
+`python -m app.cli import-money-settings --po-config <config.json> --account-id N`: saves the money settings the
+demo bot runs with that file as a new version of account N (see app/money/seed.py). Safe to run twice.
 """
 import argparse
 import getpass
@@ -21,6 +24,7 @@ from .auth.security import hash_password
 from .channels.seed import import_channels
 from .db import make_engine
 from .models import AuditLog, User
+from .money.seed import import_money_settings
 from .settings import get_settings
 
 
@@ -63,13 +67,19 @@ def main(argv: list[str] | None = None) -> int:
     imp.add_argument("--recorder-config", required=True, help="a copy of recorder/config.yaml")
     imp.add_argument("--po-config", help="a copy of the po-demo config.json (its channels map)")
     imp.add_argument("--account-id", type=int, help="the owner's PO account to switch the channels on for")
+    money = sub.add_parser("import-money-settings", help="import the demo bot's money settings into one PO account")
+    money.add_argument("--po-config", required=True, help="a copy of the po-demo config.json")
+    money.add_argument("--account-id", type=int, required=True, help="the PO account to save them on")
     args = parser.parse_args(argv)
 
-    if args.command == "import-channels":
+    if args.command in ("import-channels", "import-money-settings"):
         engine = make_engine(_database_url())
         try:
             with Session(engine, expire_on_commit=False) as db:
-                report = import_channels(db, args.recorder_config, args.po_config, args.account_id)
+                if args.command == "import-channels":
+                    report = import_channels(db, args.recorder_config, args.po_config, args.account_id)
+                else:
+                    report = import_money_settings(db, args.po_config, args.account_id)
         finally:
             engine.dispose()
         for line in report.lines():

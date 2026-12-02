@@ -19,6 +19,7 @@ from sqlalchemy import (
     MetaData,
     String,
     Text,
+    UniqueConstraint,
     func,
     text,
 )
@@ -215,6 +216,28 @@ class Setting(Base):
     account_id: Mapped[int] = mapped_column(ForeignKey("po_accounts.id", ondelete="CASCADE"), primary_key=True)
     key: Mapped[str] = mapped_column(String(64), primary_key=True)
     value: Mapped[Any] = mapped_column(JSONB, nullable=False)
+
+
+class MoneySettings(Base):
+    """One saved version of a PO account's money and Martingale settings (Epic 5). Rows are never updated: the
+    highest `version` is the current set, older rows are the history. No row means the defaults
+    (app/money/rules.py). The bot applies a version to ladders that start after it (Epic 8)."""
+
+    __tablename__ = "money_settings"
+    __table_args__ = (
+        UniqueConstraint("account_id", "version"),
+        CheckConstraint("source IN ('dashboard', 'import')", name="source"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("po_accounts.id", ondelete="CASCADE"), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    # the full value set (keys of app/money/rules.py DEFAULTS), not a delta
+    data: Mapped[dict] = mapped_column(JSONB, nullable=False)
+    changed: Mapped[list] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    source: Mapped[str] = mapped_column(String(16), nullable=False, server_default="dashboard")
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _now()
 
 
 class AuditLog(Base):
