@@ -177,6 +177,15 @@ def trading(auth: UserAuth, db: DB) -> TradingOut:
                                 for a, email in accounts])
 
 
+def account_channel_map(db: Session, account_id: int) -> dict[str, str]:
+    """{bare chat id: label} of the ready channels an account trades: the po-demo config.json `channels` map."""
+    rows = db.execute(select(Channel.chat_id, Channel.label)
+                      .join(AccountChannel, AccountChannel.channel_id == Channel.id)
+                      .where(AccountChannel.account_id == account_id, Channel.status == "recording",
+                             Channel.chat_id.is_not(None)).order_by(Channel.id)).all()
+    return {cid: label for cid, label in rows}
+
+
 @router.get("/export", response_model=ExportOut)
 def export(auth: OwnerAuth, db: DB) -> ExportOut:
     """What recorder/config.yaml `channels:` and each account's po-demo `channels` would hold. Changes nothing."""
@@ -190,11 +199,7 @@ def export(auth: OwnerAuth, db: DB) -> ExportOut:
     rows = db.execute(select(PoAccount, User.email).join(User, User.id == PoAccount.user_id)
                       .order_by(User.email, PoAccount.id)).all()
     for a, email in rows:
-        chans = db.execute(select(Channel.chat_id, Channel.label).join(AccountChannel,
-                                                                       AccountChannel.channel_id == Channel.id)
-                           .where(AccountChannel.account_id == a.id, Channel.status == "recording",
-                                  Channel.chat_id.is_not(None)).order_by(Channel.id)).all()
-        mapping = {cid: label for cid, label in chans}
+        mapping = account_channel_map(db, a.id)
         po.append(PoExport(account_id=a.id, account_label=a.label, user_email=email, channels=mapping,
                            config_json=json.dumps({"channels": mapping}, indent=2, ensure_ascii=False)))
     return ExportOut(recorder_yaml=recorder_config.dump_yaml(entries), po_demo=po, warnings=warnings)

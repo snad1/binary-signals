@@ -1,10 +1,11 @@
 # binary-signals dashboard
 
 Web dashboard for the Pocket Option DEMO bot and the signal recorder. Epics 1 (foundations), 2 (users, login,
-2FA), 3 (Pocket Option accounts) and 4 (channels) of [docs/dashboard-backlog.md](../docs/dashboard-backlog.md):
-read-only reports, a health page, invite-only accounts with required TOTP 2FA, per-user Pocket Option accounts with
-encrypted sessions, the channel list with onboarding and per-account trading switches, and the Postgres schema the
-later epics build on.
+2FA), 3 (Pocket Option accounts), 4 (channels) and 5 (money settings) of
+[docs/dashboard-backlog.md](../docs/dashboard-backlog.md): read-only reports, a health page, invite-only accounts with
+required TOTP 2FA, per-user Pocket Option accounts with encrypted sessions, the channel list with onboarding and
+per-account trading switches, versioned money and Martingale settings per account with a live stake preview, and the
+Postgres schema the later epics build on.
 
 ## Layout
 
@@ -52,6 +53,10 @@ package's empty `__init__.py`) so the channel onboarding preview parses samples 
   saving), `GET`/`POST /{id}/samples`, `DELETE /{id}/samples/{sample_id}`, `POST /{id}/ready` (step-up),
   `POST /{id}/archive`, `POST /{id}/restore`, `DELETE /{id}` (step-up), `PUT /{id}/nudge`, `GET /export`. See
   "Channels" below.
+- Money settings (`/api/money`, signed in, scoped with `owned()`): `GET /meta`, `GET /export`, `GET /{account_id}`,
+  `GET /{account_id}/history`, `POST /{account_id}/preview` (`{"values": {...}, "payout_pct": 85}`),
+  `PUT /{account_id}` (`{"values": {...}, "expected_version": N, "confirm": "<label>"}`; REAL: step-up, and `confirm`
+  when the change raises risk). See "Money settings" below.
 
 Errors from the auth layer are `{"detail": "<plain message>", "code": "<machine code>"}`; the frontend reacts to
 the code (`not_authenticated`, `session_expired`, `mfa_required`, `enrol_required`, `step_up_required`,
@@ -182,6 +187,64 @@ reaches the recorder or the bot yet: both keep reading their own files (`recorde
   `_archived`, `_restored`, `_deleted`, `_nudge_updated` (before and after), `channel_trading_on` / `_off` (account,
   kind, account's user), and `channels_imported` from the CLI.
 
+## Money settings (Epic 5)
+
+Page "Money" (`/money`, also linked from each account card as "Money settings"). Per PO account: the stake, the
+Martingale depth, the payout rules and the caps. Nothing here reaches the bot yet: it keeps reading
+`/opt/po-demo/config.json` until Epic 8, which makes it read the latest version from here.
+
+- **Values** (defaults = today's live demo bot: po_demo defaults plus the live `config.json`):
+
+  | Setting | Default | Rule |
+  |---|---|---|
+  | Base stake | 1.00 | at least 1.00 (Pocket Option's smallest stake), cents |
+  | Expiry | 5 min | 1, 2, 3, 5, 10, 15, 30 or 60 min |
+  | Martingale levels | 7 | 0 (no Martingale) to 10 |
+  | Hard payout floor (`min_payout_pct`) | 60 % | 1 to 100; the bot never opens a first order under it |
+  | Minimum payout to start a ladder | 70 % | at or above the floor, at most 100 |
+  | Hold below payout (mid-ladder) | 70 % | at or above the floor, at most 100 |
+  | Hold time limit | 24 h | more than 0, at most 168 h |
+  | Ladder cost cap | off | when on: more than 0 and at least the base stake |
+  | Open exposure cap | off | same |
+  | Daily loss stop | off | when on: more than 0; no new ladders for the rest of the UTC day once P&L <= -X |
+  | Daily profit target | off | when on: more than 0; no new ladders for the rest of the UTC day once P&L >= +Y |
+
+  Every invalid field gets its own plain message (`POST /preview` returns them per field; a save answers 400
+  `invalid_settings` with all of them).
+- **Staking rule** (po_demo.mg, unchanged): after a loss the next stake is (losses so far + base x payout) / payout, so
+  any win recovers every loss and nets about base x payout. A new ladder needs the minimum payout to start and a full
+  loss at that payout within the ladder cost cap; a running ladder holds below the hold payout and resumes at the same
+  level on a later 5-minute mark, for at most the hold time.
+- **Live preview** is computed on the server with `po_demo.mg.ladder` and `ladder_cost` (imported, not copied): for the
+  slider payout (50 to 95 %) the stake, total staked and net result per level, the full-loss cost, whether the
+  minimum payout, the ladder cost cap, the exposure cap or the last connection-test balance would stop it, the
+  break-even win rate of one order (`mg.break_even`) and of the whole ladder (solved from the expected value of the
+  rounded stakes; because each win recovers all losses it comes out at the single order's figure, which the page
+  shows side by side), and the full-loss cost at 70/80/85/90/92 %. A test checks the preview against `mg.ladder` and
+  `mg.ladder_cost` for many payouts, bases and depths.
+- **Versions**: every save appends a row to `money_settings` with the full value set, the changed keys, who and when;
+  the newest is the current set, the page lists the history. A version applies to ladders that START after it; running
+  ladders finish on the settings they started with (Epic 8 enforces this in the bot). A save carries the version it was
+  based on (`expected_version`); if someone saved in between it answers 409 `stale`. Saving the same values changes
+  nothing.
+- **Who may save**: DEMO accounts with a normal session. REAL accounts need step-up 2FA, and a change that raises risk
+  also needs the account name typed again (`confirm`): a higher base stake, more levels, a lower floor, minimum to start
+  or hold payout, or a cap or target switched off or raised. Switching a cap on or lowering one only needs the 2FA. The
+  page shows the old and new values before saving, risk-raising rows tagged.
+- **Export** (`GET /api/money/export`; users see their own accounts, the owner all): per account the po-demo
+  `config.json` the settings and the channel switches WOULD give, with which keys the bot reads from `config.json`
+  today (`min_entry_payout_pct`, `hold_below_pct`, `hold_max_s`, `max_ladder_cost`, `exposure_cap`, found by asking
+  `po_demo.config.Settings.apply`) and which it ignores until Epic 8 (`base_stake`, `expiry_s`, `max_level`,
+  `min_payout_pct`). Caps that are off are written as 100000, like the live file; the daily stop and target have no bot
+  key yet and are listed separately.
+- **Import** of the live settings into one account, from a copy of the live file:
+  `python -m app.cli import-money-settings --po-config <copy of config.json> --account-id N`. It runs the bot's own
+  loader (po_demo defaults, then `Settings.apply`), so the result is what the bot runs with; caps at or above 100000
+  become off. When the result equals the account's current version nothing is written, so a second run changes
+  nothing. Keys in the file that the bot does not read are reported, not imported.
+- **Audit**: `money_settings_saved` (account, kind, account's user, version, changed keys, before and after values,
+  risk-raising keys) and `money_settings_imported` from the CLI. The values are not secret.
+
 ## Reading the bots' live SQLite safely
 
 `po_demo.db` and `signals.db` are WAL databases written all the time by other users (`po-demo`, `root`). The
@@ -295,8 +358,10 @@ Schema: revision `0001` has `users`, `auth_sessions`, `po_accounts`, `channels`,
 demo flag, error); it changes no existing rows. `0004` gives `channels` the Telethon peer, parser fields (templates,
 expiry, Martingale levels, OTC rule, incoming only), status, nudge and ready/archive times, makes `chat_id` nullable,
 drops the unused `enabled` column, and adds `channel_samples` and `po_account_channels`; its downgrade puts `enabled`
-back (true for `recording`) and deletes channels without a numeric id. Secret columns (`totp_secret_enc`,
-`session_enc`) hold ciphertext only.
+back (true for `recording`) and deletes channels without a numeric id. `0005` adds `money_settings` (one row per saved
+version of an account's money settings, cascade-deleted with the account); it changes no existing rows, and its
+downgrade drops the table with every saved version. Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
+only. The `settings` key/value table from `0001` stays unused.
 
 ## Deploying with Coolify (binary.snadstudio.com)
 
@@ -311,7 +376,7 @@ back (true for `recording`) and deletes channels without a numeric id. Secret co
 4. Deploy, then create the owner once, in the backend container (Coolify terminal, or
    `docker exec -it <backend container> python -m app.cli create-owner --email you@example.com`). The password is
    asked twice and not echoed. Sign in at `/login`, scan the QR code, save the recovery codes.
-5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0004`.
+5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0005`.
 6. Compare Overview > "All time" with the latest 07:00 report: the report is all-time, so the numbers should match
    (up to the ladders that finished between 07:00 and now).
 

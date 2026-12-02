@@ -1,6 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import Link from "next/link";
 import { useState, type FormEvent } from "react";
 
 import { apiFetch, getJson, type PoAccount, type PoAccountsMeta, type PoKind, type UserRow } from "@/lib/api";
@@ -326,6 +327,9 @@ function AccountCard({ acc, meta }: { acc: PoAccount; meta: PoAccountsMeta }) {
         <Button variant="danger" disabled={busy !== null} onClick={() => setDialog("delete")}>
           Delete
         </Button>
+        <Link href={`/money?account=${acc.id}`} className="inline-flex h-10 items-center text-p1 font-semibold text-primary-3 hover:text-primary-2 hover:underline">
+          Money settings
+        </Link>
       </div>
       {dialog === "test" ? (
         <ConfirmDialog

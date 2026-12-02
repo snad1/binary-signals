@@ -332,3 +332,107 @@ export interface ChannelsExport {
   po_demo: { account_id: number; account_label: string; user_email: string; channels: Record<string, string>; config_json: string }[];
   warnings: string[];
 }
+
+/** Money and Martingale settings of one PO account; caps that are off are null. */
+export interface MoneyValues {
+  base_stake: number;
+  expiry_s: number;
+  max_level: number;
+  min_payout_pct: number;
+  min_entry_payout_pct: number;
+  hold_below_pct: number;
+  hold_max_h: number;
+  max_ladder_cost: number | null;
+  exposure_cap: number | null;
+  daily_loss_stop: number | null;
+  daily_profit_target: number | null;
+}
+
+export type MoneyKey = keyof MoneyValues;
+
+export interface MoneyMeta {
+  defaults: MoneyValues;
+  labels: Record<MoneyKey, string>;
+  expiries: number[];
+  max_levels: number;
+  min_stake: number;
+  max_hold_h: number;
+  caps: MoneyKey[];
+  cost_table_payouts: number[];
+  slider: [number, number];
+  off_value: number;
+}
+
+export interface MoneySettings {
+  account: {
+    id: number;
+    label: string;
+    kind: PoKind;
+    enabled: boolean;
+    user_id: number;
+    user_email: string;
+    balance: number | null;
+    balance_at: string | null;
+  };
+  version: number;
+  values: MoneyValues;
+  is_default: boolean;
+  saved_at: string | null;
+  saved_by: string | null;
+  source: "dashboard" | "import" | null;
+}
+
+export interface MoneyVersion {
+  version: number;
+  values: MoneyValues;
+  changed: MoneyKey[];
+  source: "dashboard" | "import";
+  created_at: string;
+  created_by: string | null;
+}
+
+export interface MoneyDiffRow {
+  key: MoneyKey;
+  label: string;
+  old: number | null;
+  new: number | null;
+  raises_risk: boolean;
+}
+
+export interface MoneyPreview {
+  payout_pct: number;
+  refused: string | null;
+  rows: { level: number; stake: number; cumulative: number; net_win: number }[];
+  full_loss_cost: number | null;
+  break_even_order: number | null;
+  break_even_ladder: number | null;
+  blocks: string[];
+  balance: number | null;
+  balance_runs_out_at: number | null;
+  costs: { payout_pct: number; cost: number | null; over_cap: boolean; below_entry: boolean }[];
+}
+
+export interface MoneyCheck {
+  errors: Partial<Record<MoneyKey, string>>;
+  preview: MoneyPreview | null;
+  diff: MoneyDiffRow[];
+  risk_raising: MoneyKey[];
+  needs_step_up: boolean;
+  needs_confirm: boolean;
+}
+
+export interface MoneyExport {
+  accounts: {
+    account_id: number;
+    account_label: string;
+    kind: PoKind;
+    user_email: string;
+    version: number;
+    values: MoneyValues;
+    po_config: Record<string, number>;
+    bot_reads_today: string[];
+    bot_ignores_today: string[];
+    dashboard_only: Record<string, number | null>;
+    config_json: string;
+  }[];
+}
