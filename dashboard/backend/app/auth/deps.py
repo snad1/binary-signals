@@ -5,6 +5,7 @@ from datetime import timedelta
 from typing import Annotated
 
 from fastapi import Depends, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from sqlalchemy import Select
 from sqlalchemy.orm import Session, sessionmaker
@@ -106,14 +107,20 @@ def require_owner(auth: UserAuth) -> Auth:
     return auth
 
 
+def check_recent_2fa(auth: Auth, max_age: timedelta = policy.STEP_UP_MAX_AGE) -> None:
+    """403 `step_up_required` unless this session passed 2FA within `max_age`. For handlers where only some
+    requests are sensitive (e.g. switching on a REAL account but not a demo one)."""
+    last = auth.session.last_2fa_at
+    if last is None or clock.now() - last > max_age:
+        raise AuthError(403, "step_up_required", "Confirm with a code from your authenticator app.")
+
+
 def require_recent_2fa(max_age: timedelta = policy.STEP_UP_MAX_AGE) -> Callable[..., Auth]:
     """Dependency factory for sensitive actions: 403 `step_up_required` unless this session passed 2FA within
     `max_age`. The frontend then asks for a code, posts it to /api/auth/step-up and retries."""
 
     def dep(auth: UserAuth) -> Auth:
-        last = auth.session.last_2fa_at
-        if last is None or clock.now() - last > max_age:
-            raise AuthError(403, "step_up_required", "Confirm with a code from your authenticator app.")
+        check_recent_2fa(auth, max_age)
         return auth
 
     return dep
@@ -151,3 +158,11 @@ def auth_error_handler(request: Request, exc: Exception) -> JSONResponse:
     if exc.code in ("not_authenticated", "session_expired") and request.cookies.get(cookie_name(request)):
         clear_session_cookie(request, resp)
     return resp
+
+
+def validation_error_handler(request: Request, exc: Exception) -> JSONResponse:
+    """FastAPI's 422, minus the `input` and `ctx` it echoes: a bad request body may hold a PO session frame or a
+    password, and neither goes back out."""
+    assert isinstance(exc, RequestValidationError)
+    errors = [{k: v for k, v in e.items() if k not in ("input", "ctx", "url")} for e in exc.errors()]
+    return JSONResponse({"detail": errors}, status_code=422)

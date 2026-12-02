@@ -11,6 +11,7 @@ from sqlalchemy import (
     Boolean,
     CheckConstraint,
     DateTime,
+    Double,
     ForeignKey,
     Index,
     LargeBinary,
@@ -133,8 +134,17 @@ class PoAccount(Base):
     kind: Mapped[str] = mapped_column(String(8), nullable=False, server_default="demo")
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     session_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
+    # SHA-256 hex of the frame's `session` value: tells sessions apart without storing anything reversible
+    session_fingerprint: Mapped[str | None] = mapped_column(String(64))
+    session_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # {"urls": ["wss://...", ...]}
     endpoints: Mapped[dict] = mapped_column(JSONB, nullable=False, server_default=text("'{}'::jsonb"))
     created_at: Mapped[datetime] = _now()
+    last_test_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_test_ok: Mapped[bool | None] = mapped_column(Boolean)
+    last_test_balance: Mapped[float | None] = mapped_column(Double)
+    last_test_is_demo: Mapped[bool | None] = mapped_column(Boolean)
+    last_test_error: Mapped[str | None] = mapped_column(String(300))
 
 
 class Channel(Base):

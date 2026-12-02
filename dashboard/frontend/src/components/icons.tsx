@@ -102,6 +102,15 @@ export function IconList(props: IconProps) {
   );
 }
 
+export function IconWallet(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <rect x="3" y="6" width="18" height="14" rx="2" />
+      <path d="M3 10h18M16 15h2M7 6l9-3 1 3" />
+    </Svg>
+  );
+}
+
 export function IconLogout(props: IconProps) {
   return (
     <Svg {...props}>

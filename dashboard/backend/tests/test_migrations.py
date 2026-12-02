@@ -54,7 +54,7 @@ def test_migrations_up_down_up(engine):
         assert _tables(con) == set()
         command.upgrade(_cfg(con), "head")
         assert _tables(con) == TABLES
-        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0002"
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0003"
     with engine.begin() as con:
         command.downgrade(_cfg(con), "base")
         assert _tables(con) == set()
@@ -136,4 +136,25 @@ def test_health_with_postgres_reachable(engine, pg_url, tmp_path, po_db, signals
     c = TestClient(signed_in(create_app(make_settings(tmp_path, po_db, signals_db, database_url=pg_url))))
     h = c.get("/api/health").json()
     assert h["status"] == "ok"
-    assert h["postgres"] == {"configured": True, "reachable": True, "migration": "0002"}
+    assert h["postgres"] == {"configured": True, "reachable": True, "migration": "0003"}
+
+
+COLS_0003 = {"session_fingerprint", "session_updated_at", "last_test_at", "last_test_ok", "last_test_balance",
+             "last_test_is_demo", "last_test_error"}
+
+
+def test_0003_up_and_down_keeps_accounts(engine):
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0002")
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('a@b.c', 'h') RETURNING id")).scalar()
+        con.execute(text("INSERT INTO po_accounts(user_id, label, session_enc) VALUES (:u, 'd', 'x')"), {"u": uid})
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0003")
+        assert COLS_0003 <= _columns(con, "po_accounts")
+        row = con.execute(text("SELECT label, session_fingerprint, last_test_at FROM po_accounts")).one()
+        assert tuple(row) == ("d", None, None)
+    with engine.begin() as con:
+        command.downgrade(_cfg(con), "0002")
+        assert not COLS_0003 & _columns(con, "po_accounts")
+        assert con.execute(text("SELECT label FROM po_accounts")).scalar() == "d"
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0002"

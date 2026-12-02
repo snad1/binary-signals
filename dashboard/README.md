@@ -1,8 +1,9 @@
 # binary-signals dashboard
 
-Web dashboard for the Pocket Option DEMO bot and the signal recorder. Epics 1 (foundations) and 2 (users, login,
-2FA) of [docs/dashboard-backlog.md](../docs/dashboard-backlog.md): read-only reports, a health page, invite-only
-accounts with required TOTP 2FA, and the Postgres schema the later epics build on.
+Web dashboard for the Pocket Option DEMO bot and the signal recorder. Epics 1 (foundations), 2 (users, login,
+2FA) and 3 (Pocket Option accounts) of [docs/dashboard-backlog.md](../docs/dashboard-backlog.md): read-only
+reports, a health page, invite-only accounts with required TOTP 2FA, per-user Pocket Option accounts with encrypted
+sessions, and the Postgres schema the later epics build on.
 
 ## Layout
 
@@ -37,6 +38,11 @@ Telegram report use the same definitions. A test checks that every number `plain
 - Invites: `GET /api/invites/{token}` (preview), `POST /api/invites/accept`.
 - Owner only (`/api/admin/*`): `users`, `users/{id}/disable` and `/enable` (step-up), `invites` (list, create with
   step-up, `DELETE` to revoke), `audit?limit=&before=&action=`.
+- Pocket Option accounts (`/api/po-accounts`, signed in, scoped to the caller; the owner sees all): `GET` list,
+  `GET /meta` (default socket URLs, allowed domains, whether the bot-session guard is on), `POST` create (step-up),
+  `PATCH /{id}` (rename; changing socket URLs needs step-up), `PUT /{id}/session` (replace, step-up),
+  `POST /{id}/enable` (REAL: step-up and `{"confirm": "<label>"}`), `POST /{id}/disable`, `DELETE /{id}` (step-up),
+  `POST /{id}/test` (connect-only check). See "Pocket Option accounts" below.
 
 Errors from the auth layer are `{"detail": "<plain message>", "code": "<machine code>"}`; the frontend reacts to
 the code (`not_authenticated`, `session_expired`, `mfa_required`, `enrol_required`, `step_up_required`,
@@ -85,6 +91,39 @@ the code (`not_authenticated`, `session_expired`, `mfa_required`, `enrol_require
   session revoked, logout, logout everywhere, owner created. Each row has user, IP, user agent and time.
 - **Frontend route protection**: `src/proxy.ts` (Next 16's renamed middleware) sends requests without a session
   cookie to `/login?next=...`; the backend is the authority for validity, stage and role on every call.
+- **422 errors** never echo the request body (FastAPI's `input`/`ctx` are stripped), so a rejected request cannot
+  send a session frame or a password back out.
+
+## Pocket Option accounts (Epic 3)
+
+Page "PO accounts" (`/po-accounts`). Each user has any number of accounts; the owner sees everyone's, grouped by
+user, and can add one for another user.
+
+- **Session frame**: pasted once as the websocket auth frame `42["auth",{"session":"...","isDemo":1,...}]`. DEMO
+  accounts get the bot's own check (`po_demo.guard.parse_auth_frame`: isDemo exactly 1 and a session); REAL accounts
+  need isDemo 0 or no isDemo, so a session cannot be filed under the wrong kind. Stored with Fernet under its own
+  HKDF key (`SecretBox(DASHBOARD_SECRET_KEY, "po-session")`), never returned, never logged, never in the audit log.
+  The page shows a fingerprint instead: the first 8 hex of SHA-256 of the frame's `session` value (the same session
+  gives the same fingerprint whatever the uid/platform fields say), plus when it was set.
+- **Socket URLs** per account: DEMO defaults to `demo-api-eu.po.market` then `try-demo-eu.po.market`; REAL starts
+  empty (real endpoints are not confirmed). Every URL must be `wss://` on an allowed domain (`PO_ENDPOINT_DOMAINS`,
+  default `po.market,pocketoption.com`, subdomains included), with no user/password, at most 8.
+- **Switch on/off**: accounts start off. Switching on does nothing to the bot yet (Epic 8 wires it). DEMO switches
+  freely; REAL needs step-up 2FA and the account name typed again (`confirm`). Switching off never needs 2FA.
+- **Step-up** (fresh 2FA within 15 minutes): create, replace session, change socket URLs, delete, switch REAL on.
+- **Test connection** (DEMO only): uses the bot's client (`po_demo.client.POClient`, verified TLS) and only the
+  hard-coded demo hosts. It logs in, waits for `successauth` and a balance event with isDemo 1, stores the balance,
+  disconnects. A guard on top of the bot's demo guard refuses any order frame before it reaches the socket, and it
+  never writes the bot's HALT file. Timeout `PO_TEST_TIMEOUT_S` (30 s). One test per account per
+  `PO_TEST_MIN_INTERVAL_S` (60 s); the attempt counts even when it fails. The result (time, ok, balance, demo flag,
+  error) is stored and shown.
+- **The live bot's session**: Pocket Option allows one socket per session, so testing the session the po-demo bot
+  is using kicks the bot off for a moment. If `PO_DEMO_SSID_PATH` points at a read-only mount of the bot's session
+  file, the backend compares fingerprints and refuses that test (and refuses every test if the file cannot be read).
+  Without it, the page warns before each DEMO test. The compose files do not mount it yet.
+- **Scoping**: every query goes through `owned()`; another user's account id answers 404, as if it did not exist.
+- **Audit**: `po_account_created`, `_updated`, `_session_replaced`, `_enabled`, `_disabled`, `_deleted`, `_tested`
+  with the acting user, IP, user agent, account id, kind and the account's user (and label on create/delete).
 
 ## Reading the bots' live SQLite safely
 
@@ -118,7 +157,7 @@ Backend:
 | Variable | Default | Meaning |
 |---|---|---|
 | `DATABASE_URL` | unset | Postgres URL (`postgres://`, `postgresql://` or `postgresql+psycopg://`). Unset: health says "not configured", migrations are skipped on start and sign-in answers 503. |
-| `DASHBOARD_SECRET_KEY` | unset | At least 32 characters; encrypts the 2FA secrets. **Required in production** (the app refuses to start without it). Elsewhere a random per-process key is used. Changing or losing it means every user has to set up 2FA again. |
+| `DASHBOARD_SECRET_KEY` | unset | At least 32 characters; encrypts the 2FA secrets and the Pocket Option session frames (separate derived keys). **Required in production** (the app refuses to start without it). Elsewhere a random per-process key is used. Changing or losing it means every user has to set up 2FA again and paste every PO session again. |
 | `COOKIE_SECURE` | `true` | `false` only for local development over plain http on a host other than localhost (the cookie is then `bsdash_session` without `Secure`). |
 | `TRUST_FORWARDED_FOR` | `true` | take the client IP from the last `X-Forwarded-For` entry (see above) |
 | `PO_DEMO_DB` | `/data/po-demo/po_demo.db` | bot database (read-only) |
@@ -126,6 +165,10 @@ Backend:
 | `SNAPSHOT_DIR` | `/tmp/bsdash-snapshots` | where the copies live |
 | `SNAPSHOT_MAX_AGE_S` | `60` | refresh interval |
 | `APP_ENV` | `production` | `production` hides `/api/docs` and `/api/openapi.json` and requires `DASHBOARD_SECRET_KEY` |
+| `PO_ENDPOINT_DOMAINS` | `po.market,pocketoption.com` | domains (and their subdomains) a Pocket Option socket URL may use |
+| `PO_DEMO_SSID_PATH` | unset | read-only path to the demo bot's session file; when set, testing that session is refused |
+| `PO_TEST_TIMEOUT_S` | `30` | connection test timeout |
+| `PO_TEST_MIN_INTERVAL_S` | `60` | minimum gap between two tests of one account |
 
 Frontend: `BACKEND_URL` (default `http://localhost:8000`), read at request time by the `/api/*` proxy route.
 
@@ -170,6 +213,9 @@ npm run lint && npm run typecheck && NODE_ENV=test npx vitest run && npm run bui
 ```
 
 Tests use temp files only: the fixture `po_demo.db` is built with the bot's own `Store` in pytest's `tmp_path`.
+The Pocket Option tests never reach Pocket Option: `tests/fake_po.py` is an in-memory server speaking the demo
+handshake (it fails the socket if an order frame arrives), plugged in through `app.state.po_connect`, and one test
+runs the same handshake over a real websocket on 127.0.0.1.
 The auth tests run against a second database in the same throwaway Postgres and move a fake clock
 (`app.clock.now`) to prove the 30-day idle and 90-day absolute limits, TOTP replay, lockout windows and invite
 expiry.
@@ -185,8 +231,10 @@ The backend container runs `alembic upgrade head` on start when `DATABASE_URL` i
 Schema: revision `0001` has `users`, `auth_sessions`, `po_accounts`, `channels`, `settings`, `audit_log`;
 `0002` adds session token hash, stage, last 2FA time, IP and user agent to `auth_sessions`, TOTP state and
 `disabled_at` to `users`, IP and user agent to `audit_log`, and the tables `invites`, `recovery_codes` and
-`login_failures`. Upgrading to `0002` deletes any `auth_sessions` rows (they have no token hash). Secret columns
-(`totp_secret_enc`, `session_enc`) hold ciphertext only.
+`login_failures`. Upgrading to `0002` deletes any `auth_sessions` rows (they have no token hash). `0003` adds to
+`po_accounts` the session fingerprint and the time it was set, and the last connection test (time, ok, balance,
+demo flag, error); it changes no existing rows. Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
+only.
 
 ## Deploying with Coolify (binary.snadstudio.com)
 
@@ -201,7 +249,7 @@ Schema: revision `0001` has `users`, `auth_sessions`, `po_accounts`, `channels`,
 4. Deploy, then create the owner once, in the backend container (Coolify terminal, or
    `docker exec -it <backend container> python -m app.cli create-owner --email you@example.com`). The password is
    asked twice and not echoed. Sign in at `/login`, scan the QR code, save the recovery codes.
-5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0002`.
+5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0003`.
 6. Compare Overview > "All time" with the latest 07:00 report: the report is all-time, so the numbers should match
    (up to the ladders that finished between 07:00 and now).
 
