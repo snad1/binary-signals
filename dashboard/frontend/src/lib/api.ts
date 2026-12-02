@@ -208,3 +208,35 @@ export interface AuditRow {
   user_agent: string | null;
   detail: Record<string, unknown>;
 }
+
+export type PoKind = "demo" | "real";
+
+/** A Pocket Option account as the API returns it: metadata only, never the session frame. */
+export interface PoAccount {
+  id: number;
+  user_id: number;
+  user_email: string;
+  label: string;
+  kind: PoKind;
+  enabled: boolean;
+  has_session: boolean;
+  session_fingerprint: string | null;
+  session_updated_at: string | null;
+  endpoints: string[];
+  created_at: string;
+  last_test: {
+    at: string;
+    ok: boolean | null;
+    balance: number | null;
+    is_demo: boolean | null;
+    error: string | null;
+  } | null;
+}
+
+export interface PoAccountsMeta {
+  default_endpoints: Record<PoKind, string[]>;
+  allowed_domains: string[];
+  bot_session_guard: boolean;
+  test_timeout_s: number;
+  test_min_interval_s: number;
+}

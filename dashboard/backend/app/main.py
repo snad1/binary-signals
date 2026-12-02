@@ -1,4 +1,5 @@
-"""FastAPI app: auth (Epic 2), /api/healthz (open liveness), /api/health and /api/summary (owner only, Epic 3).
+"""FastAPI app: auth (Epic 2), Pocket Option accounts (Epic 3), /api/healthz (open liveness), /api/health and
+/api/summary (owner only).
 
 Read-only over the bots' data. Start with `uvicorn --factory app.main:create_app`.
 """
@@ -9,14 +10,16 @@ import secrets
 import time
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from fastapi.exceptions import RequestValidationError
 from sqlalchemy.orm import sessionmaker
 
 from po_demo import report
 
 from . import __version__
+from .accounts import routes as accounts
 from .auth import admin, routes
 from .auth.core import AuthError
-from .auth.deps import auth_error_handler, csrf_guard, require_owner
+from .auth.deps import auth_error_handler, csrf_guard, require_owner, validation_error_handler
 from .auth.security import SecretBox
 from .db import Database
 from .schemas import Health, Liveness, Summary
@@ -48,17 +51,23 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="binary-signals dashboard", version=__version__, docs_url=docs, redoc_url=None,
                   openapi_url=None if settings.is_production else "/api/openapi.json")
     app.state.settings = settings
-    app.state.totp_box = SecretBox(_secret_key(settings), "totp")
+    secret_key = _secret_key(settings)
+    app.state.totp_box = SecretBox(secret_key, "totp")
+    app.state.po_box = SecretBox(secret_key, "po-session")
+    # None: po_demo's own websockets connect (verified TLS). Tests put a fake server here.
+    app.state.po_connect = None
     app.state.po = Snapshot("po_demo", settings.po_demo_db, settings.snapshot_dir, settings.snapshot_max_age_s)
     app.state.signals = Snapshot("signals", settings.signals_db, settings.snapshot_dir, settings.snapshot_max_age_s)
     app.state.db = Database(settings.database_url)
     app.state.sessionmaker = (sessionmaker(app.state.db.engine, expire_on_commit=False)
                               if app.state.db.engine is not None else None)
     app.add_exception_handler(AuthError, auth_error_handler)
+    app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.middleware("http")(csrf_guard)
     app.include_router(routes.router)
     app.include_router(routes.invites)
     app.include_router(admin.router)
+    app.include_router(accounts.router)
 
     def halted() -> bool:
         return os.path.exists(os.path.join(os.path.dirname(os.path.abspath(settings.po_demo_db)), "HALT"))

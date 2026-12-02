@@ -8,7 +8,8 @@ MIN_SECRET_KEY_LEN = 32
 
 class Settings(BaseSettings):
     """DATABASE_URL, PO_DEMO_DB, SIGNALS_DB, SNAPSHOT_DIR, SNAPSHOT_MAX_AGE_S, APP_ENV, DASHBOARD_SECRET_KEY,
-    COOKIE_SECURE, TRUST_FORWARDED_FOR."""
+    COOKIE_SECURE, TRUST_FORWARDED_FOR, PO_ENDPOINT_DOMAINS, PO_DEMO_SSID_PATH, PO_TEST_TIMEOUT_S,
+    PO_TEST_MIN_INTERVAL_S."""
 
     model_config = SettingsConfigDict(extra="ignore")
 
@@ -25,10 +26,22 @@ class Settings(BaseSettings):
     # The backend sits behind the frontend proxy and Coolify's Traefik, so the client IP is the last
     # X-Forwarded-For entry. Turn off if the backend is ever reachable directly.
     trust_forwarded_for: bool = True
+    # Pocket Option socket URLs must be wss:// on one of these domains (or a subdomain), so a stored session can
+    # only ever be sent to Pocket Option. Comma separated.
+    po_endpoint_domains: str = "po.market,pocketoption.com"
+    # Read-only mount of the live demo bot's session file. When set, "Test connection" refuses that session, because
+    # Pocket Option allows one socket per session and the test would kick the bot off.
+    po_demo_ssid_path: str | None = None
+    po_test_timeout_s: float = 30.0
+    po_test_min_interval_s: float = 60.0
 
     @property
     def is_production(self) -> bool:
         return self.app_env == "production"
+
+    @property
+    def po_domains(self) -> tuple[str, ...]:
+        return tuple(d.strip().lower().lstrip(".") for d in self.po_endpoint_domains.split(",") if d.strip())
 
 
 @lru_cache

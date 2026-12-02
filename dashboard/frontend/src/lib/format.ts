@@ -42,6 +42,16 @@ export function when(iso: string): string {
   return dateTime(Date.parse(iso) / 1000, Intl.DateTimeFormat().resolvedOptions().timeZone);
 }
 
+/** Rough age of an API ISO timestamp: "just now", "5 min ago", "3 h ago", "12 days ago". */
+export function ago(iso: string, nowMs: number = Date.now()): string {
+  const s = Math.max(0, (nowMs - Date.parse(iso)) / 1000);
+  if (s < 60) return "just now";
+  if (s < 3600) return `${Math.floor(s / 60)} min ago`;
+  if (s < 86400) return `${Math.floor(s / 3600)} h ago`;
+  const d = Math.floor(s / 86400);
+  return `${d} day${d === 1 ? "" : "s"} ago`;
+}
+
 /** "Chrome on Windows" style label from a user agent. */
 export function device(ua: string | null): string {
   if (!ua) return "Unknown device";

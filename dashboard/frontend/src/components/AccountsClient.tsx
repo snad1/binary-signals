@@ -1,0 +1,514 @@
+"use client";
+
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState, type FormEvent, type ReactNode } from "react";
+
+import { apiFetch, getJson, type PoAccount, type PoAccountsMeta, type PoKind, type UserRow } from "@/lib/api";
+import { errorText } from "@/lib/auth";
+import { ago, money, when } from "@/lib/format";
+
+import { useMe } from "./AuthGate";
+import { IconWarning } from "./icons";
+import { Alert, Button, Field, Panel, Tag } from "./ui";
+
+const ACCOUNTS_KEY = ["po-accounts"];
+const BOT_WARNING =
+  "If this is the session the demo bot uses, testing will disconnect the bot for a moment: Pocket Option allows one connection per session.";
+
+function lines(text: string): string[] {
+  return text
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+}
+
+/** Modal after the step-up dialog's look. With `typeToConfirm`, the confirm button waits for that exact text. */
+function ConfirmDialog({
+  title,
+  children,
+  confirmLabel,
+  danger = false,
+  typeToConfirm,
+  onConfirm,
+  onCancel,
+}: {
+  title: string;
+  children: ReactNode;
+  confirmLabel: string;
+  danger?: boolean;
+  typeToConfirm?: string;
+  onConfirm: (typed: string) => void;
+  onCancel: () => void;
+}) {
+  const [typed, setTyped] = useState("");
+  const ready = typeToConfirm === undefined || typed.trim() === typeToConfirm;
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-black/70 p-4">
+      <form
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="confirm-title"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (ready) onConfirm(typed.trim());
+        }}
+        onKeyDown={(e) => e.key === "Escape" && onCancel()}
+        className="flex w-full max-w-md flex-col gap-4 rounded-lg border border-border-subtle bg-surface p-6 shadow-soft-lg"
+      >
+        <div className={`flex items-center gap-2 ${danger ? "text-danger" : "text-warning"}`}>
+          <IconWarning width={20} height={20} />
+          <h2 id="confirm-title" className="text-h4 font-semibold text-fg">
+            {title}
+          </h2>
+        </div>
+        <div className="text-p1 text-muted">{children}</div>
+        {typeToConfirm !== undefined ? (
+          <Field
+            id="confirm-typed"
+            label={`Type "${typeToConfirm}" to confirm`}
+            autoFocus
+            autoComplete="off"
+            value={typed}
+            onChange={(e) => setTyped(e.target.value)}
+          />
+        ) : null}
+        <div className="flex justify-end gap-2">
+          <Button variant="secondary" onClick={onCancel}>
+            Cancel
+          </Button>
+          <Button type="submit" variant={danger ? "danger" : "primary"} disabled={!ready}>
+            {confirmLabel}
+          </Button>
+        </div>
+      </form>
+    </div>
+  );
+}
+
+function Switch({ on, label, disabled, onChange }: { on: boolean; label: string; disabled?: boolean; onChange: () => void }) {
+  return (
+    <button
+      type="button"
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onChange}
+      className={
+        "relative inline-flex h-6 w-11 shrink-0 items-center rounded-full border transition-colors disabled:cursor-not-allowed disabled:opacity-50 " +
+        (on ? "border-primary bg-primary" : "border-border bg-sunken")
+      }
+    >
+      <span className={`inline-block h-4 w-4 rounded-full bg-white shadow transition-transform ${on ? "translate-x-6" : "translate-x-1"}`} />
+    </button>
+  );
+}
+
+/** Masked one-line input for a pasted session frame; the parent clears it after every submit. */
+function SessionField({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <Field
+      id={id}
+      label="Session frame"
+      hint="Pasted once, never shown again"
+      type="password"
+      autoComplete="off"
+      spellCheck={false}
+      placeholder='42["auth",{"session":"...","isDemo":1,...}]'
+      value={value}
+      onChange={(e) => onChange(e.target.value)}
+      help={
+        <>
+          From the browser&apos;s network tab: the websocket frame that starts with <code>{'42["auth"'}</code>. It is stored
+          encrypted.
+        </>
+      }
+    />
+  );
+}
+
+function EndpointsField({ id, value, onChange }: { id: string; value: string; onChange: (v: string) => void }) {
+  return (
+    <div className="flex flex-col gap-1.5">
+      <label htmlFor={id} className="text-p3 text-fg">
+        Socket URLs (one per line)
+      </label>
+      <textarea
+        id={id}
+        rows={3}
+        spellCheck={false}
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="rounded-md border border-border bg-sunken px-3 py-2 font-mono text-p2 text-fg focus:border-primary"
+      />
+    </div>
+  );
+}
+
+function AddAccount({ meta, users, meId }: { meta: PoAccountsMeta; users: UserRow[] | null; meId: number }) {
+  const qc = useQueryClient();
+  const [label, setLabel] = useState("");
+  const [kind, setKind] = useState<PoKind>("demo");
+  const [frame, setFrame] = useState("");
+  const [endpoints, setEndpoints] = useState(meta.default_endpoints.demo.join("\n"));
+  const [userId, setUserId] = useState(meId);
+  const [error, setError] = useState<string | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  function pickKind(k: PoKind) {
+    setKind(k);
+    setEndpoints(meta.default_endpoints[k].join("\n"));
+  }
+
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    setDone(null);
+    const sessionFrame = frame;
+    setFrame("");
+    try {
+      const acc = await apiFetch<PoAccount>("/api/po-accounts", {
+        method: "POST",
+        body: {
+          label,
+          kind,
+          session_frame: sessionFrame,
+          endpoints: lines(endpoints),
+          ...(userId !== meId ? { user_id: userId } : {}),
+        },
+      });
+      setDone(`Added "${acc.label}". It is off until you switch it on.`);
+      setLabel("");
+      await qc.invalidateQueries({ queryKey: ACCOUNTS_KEY });
+    } catch (err) {
+      setError(errorText(err, "Could not add the account."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <Panel title="Add a Pocket Option account">
+      <form onSubmit={submit} className="flex flex-col gap-4" aria-label="Add account">
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field id="acc-label" label="Name" maxLength={120} value={label} onChange={(e) => setLabel(e.target.value)} />
+          <div className="flex flex-col gap-1.5">
+            <span className="text-p3 text-fg">Type</span>
+            <div className="flex gap-2" role="radiogroup" aria-label="Account type">
+              {(["demo", "real"] as const).map((k) => (
+                <Button
+                  key={k}
+                  role="radio"
+                  aria-checked={kind === k}
+                  variant={kind === k ? "primary" : "secondary"}
+                  onClick={() => pickKind(k)}
+                >
+                  {k.toUpperCase()}
+                </Button>
+              ))}
+            </div>
+          </div>
+        </div>
+        {users ? (
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="acc-user" className="text-p3 text-fg">
+              For user
+            </label>
+            <select
+              id="acc-user"
+              value={userId}
+              onChange={(e) => setUserId(Number(e.target.value))}
+              className="h-11 rounded-md border border-border bg-sunken px-3 text-p1 text-fg"
+            >
+              {users.map((u) => (
+                <option key={u.id} value={u.id}>
+                  {u.email}
+                </option>
+              ))}
+            </select>
+          </div>
+        ) : null}
+        {kind === "real" ? (
+          <Alert tone="warning">
+            REAL accounts trade real money. They are added switched off, and switching one on asks for a 2FA code and the
+            account name typed again. Real socket URLs are not confirmed yet: add them only when you know them.
+          </Alert>
+        ) : null}
+        <SessionField id="acc-session" value={frame} onChange={setFrame} />
+        <EndpointsField id="acc-endpoints" value={endpoints} onChange={setEndpoints} />
+        <p className="text-p2 text-subtle">Allowed hosts: {meta.allowed_domains.join(", ")} (wss:// only).</p>
+        {error ? <Alert>{error}</Alert> : null}
+        {done ? <Alert tone="success">{done}</Alert> : null}
+        <div>
+          <Button type="submit" disabled={busy || !label.trim() || !frame.trim()}>
+            {busy ? "Adding" : "Add account"}
+          </Button>
+        </div>
+      </form>
+    </Panel>
+  );
+}
+
+type Dialog = "test" | "enable-real" | "delete" | null;
+
+function AccountCard({ acc, meta }: { acc: PoAccount; meta: PoAccountsMeta }) {
+  const qc = useQueryClient();
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [dialog, setDialog] = useState<Dialog>(null);
+  const [replacing, setReplacing] = useState(false);
+  const [frame, setFrame] = useState("");
+  const [editing, setEditing] = useState(false);
+  const [endpoints, setEndpoints] = useState(acc.endpoints.join("\n"));
+
+  async function act(name: string, path: string, init: Parameters<typeof apiFetch>[1]): Promise<boolean> {
+    setBusy(name);
+    setError(null);
+    try {
+      await apiFetch<PoAccount>(path, init);
+      await qc.invalidateQueries({ queryKey: ACCOUNTS_KEY });
+      return true;
+    } catch (err) {
+      setError(errorText(err));
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  const base = `/api/po-accounts/${acc.id}`;
+
+  function toggle() {
+    if (acc.enabled) void act("toggle", `${base}/disable`, { method: "POST" });
+    else if (acc.kind === "real") setDialog("enable-real");
+    else void act("toggle", `${base}/enable`, { method: "POST", body: {} });
+  }
+
+  function test() {
+    if (acc.kind === "demo" && !meta.bot_session_guard) setDialog("test");
+    else void act("test", `${base}/test`, { method: "POST" });
+  }
+
+  async function replace(e: FormEvent) {
+    e.preventDefault();
+    const sessionFrame = frame;
+    setFrame("");
+    if (await act("replace", `${base}/session`, { method: "PUT", body: { session_frame: sessionFrame } })) setReplacing(false);
+  }
+
+  async function saveEndpoints(e: FormEvent) {
+    e.preventDefault();
+    if (await act("endpoints", base, { method: "PATCH", body: { endpoints: lines(endpoints) } })) setEditing(false);
+  }
+
+  const t = acc.last_test;
+  return (
+    <li className="flex flex-col gap-3 rounded-md border border-border-subtle bg-surface-raised p-4" aria-label={acc.label}>
+      <div className="flex flex-wrap items-center gap-3">
+        <h3 className="text-p3 font-semibold">{acc.label}</h3>
+        <Tag tone={acc.kind === "real" ? "danger" : "primary"}>{acc.kind.toUpperCase()}</Tag>
+        <div className="ml-auto flex items-center gap-2 text-p2 text-muted">
+          {acc.enabled ? "On" : "Off"}
+          <Switch
+            on={acc.enabled}
+            label={`${acc.label} ${acc.enabled ? "on" : "off"}`}
+            disabled={busy !== null || !acc.has_session}
+            onChange={toggle}
+          />
+        </div>
+      </div>
+      <dl className="grid gap-x-6 gap-y-1 text-p2 sm:grid-cols-2">
+        <div>
+          <dt className="inline text-muted">Session: </dt>
+          <dd className="inline">
+            {acc.has_session && acc.session_fingerprint ? (
+              <>
+                <code className="font-mono text-fg">{acc.session_fingerprint}</code>
+                {acc.session_updated_at ? <span className="text-muted">, set {ago(acc.session_updated_at)}</span> : null}
+              </>
+            ) : (
+              <span className="text-warning">none</span>
+            )}
+          </dd>
+        </div>
+        <div>
+          <dt className="inline text-muted">Last test: </dt>
+          <dd className="inline" data-testid={`last-test-${acc.id}`}>
+            {t === null ? (
+              "never"
+            ) : t.ok ? (
+              <span className="text-success">
+                OK, balance {money(t.balance)}
+                {t.is_demo ? " (demo)" : ""}, {when(t.at)}
+              </span>
+            ) : t.ok === false ? (
+              <span className="text-danger">
+                Failed: {t.error ?? "unknown error"} ({when(t.at)})
+              </span>
+            ) : (
+              <span className="text-muted">running since {when(t.at)}</span>
+            )}
+          </dd>
+        </div>
+        <div className="sm:col-span-2">
+          <dt className="inline text-muted">Socket URLs: </dt>
+          <dd className="inline break-all font-mono">{acc.endpoints.length ? acc.endpoints.join(", ") : "none"}</dd>
+        </div>
+      </dl>
+      {error ? <Alert>{error}</Alert> : null}
+      {replacing ? (
+        <form onSubmit={replace} className="flex flex-col gap-3" aria-label={`Replace session of ${acc.label}`}>
+          <SessionField id={`replace-${acc.id}`} value={frame} onChange={setFrame} />
+          <div className="flex gap-2">
+            <Button type="submit" disabled={busy !== null || !frame.trim()}>
+              Save new session
+            </Button>
+            <Button variant="secondary" onClick={() => {
+                setReplacing(false);
+                setFrame("");
+              }}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : null}
+      {editing ? (
+        <form onSubmit={saveEndpoints} className="flex flex-col gap-3" aria-label={`Socket URLs of ${acc.label}`}>
+          <EndpointsField id={`endpoints-${acc.id}`} value={endpoints} onChange={setEndpoints} />
+          <div className="flex gap-2">
+            <Button type="submit" disabled={busy !== null}>
+              Save URLs
+            </Button>
+            <Button variant="secondary" onClick={() => {
+                setEditing(false);
+                setEndpoints(acc.endpoints.join("\n"));
+              }}>
+              Cancel
+            </Button>
+          </div>
+        </form>
+      ) : null}
+      <div className="flex flex-wrap gap-2">
+        <Button
+          variant="secondary"
+          disabled={busy !== null || acc.kind !== "demo" || !acc.has_session}
+          title={acc.kind !== "demo" ? "Connection tests run on DEMO accounts only for now" : undefined}
+          onClick={test}
+        >
+          {busy === "test" ? `Testing (up to ${meta.test_timeout_s} s)` : "Test connection"}
+        </Button>
+        <Button variant="secondary" disabled={busy !== null} onClick={() => setReplacing(true)}>
+          Replace session
+        </Button>
+        <Button variant="secondary" disabled={busy !== null} onClick={() => setEditing(true)}>
+          Edit URLs
+        </Button>
+        <Button variant="danger" disabled={busy !== null} onClick={() => setDialog("delete")}>
+          Delete
+        </Button>
+      </div>
+      {dialog === "test" ? (
+        <ConfirmDialog
+          title="Test this connection?"
+          confirmLabel="Test now"
+          onCancel={() => setDialog(null)}
+          onConfirm={() => {
+            setDialog(null);
+            void act("test", `${base}/test`, { method: "POST" });
+          }}
+        >
+          <p>{BOT_WARNING}</p>
+          <p className="mt-2">The test only logs in and reads the balance. It never places a trade.</p>
+        </ConfirmDialog>
+      ) : null}
+      {dialog === "enable-real" ? (
+        <ConfirmDialog
+          title="Switch on a REAL account?"
+          confirmLabel="Switch on"
+          danger
+          typeToConfirm={acc.label}
+          onCancel={() => setDialog(null)}
+          onConfirm={(typed) => {
+            setDialog(null);
+            void act("toggle", `${base}/enable`, { method: "POST", body: { confirm: typed } });
+          }}
+        >
+          This account trades real money once the bot uses it. You will also be asked for a 2FA code.
+        </ConfirmDialog>
+      ) : null}
+      {dialog === "delete" ? (
+        <ConfirmDialog
+          title={`Delete "${acc.label}"?`}
+          confirmLabel="Delete"
+          danger
+          onCancel={() => setDialog(null)}
+          onConfirm={() => {
+            setDialog(null);
+            void act("delete", base, { method: "DELETE" });
+          }}
+        >
+          The account and its stored session are removed. The audit log keeps a record.
+        </ConfirmDialog>
+      ) : null}
+    </li>
+  );
+}
+
+function AccountList({ accounts, meta, byUser }: { accounts: PoAccount[]; meta: PoAccountsMeta; byUser: boolean }) {
+  if (accounts.length === 0) return <p className="text-p1 text-muted">No accounts yet.</p>;
+  const groups = new Map<string, PoAccount[]>();
+  for (const a of accounts) {
+    const key = byUser ? a.user_email : "";
+    groups.set(key, [...(groups.get(key) ?? []), a]);
+  }
+  return (
+    <div className="flex flex-col gap-5">
+      {[...groups.entries()].map(([email, list]) => (
+        <section key={email} className="flex flex-col gap-2" aria-label={email || "Your accounts"}>
+          {byUser ? <h3 className="text-p2 font-semibold uppercase tracking-wide text-muted">{email}</h3> : null}
+          <ul className="flex flex-col gap-3">
+            {list.map((a) => (
+              <AccountCard key={a.id} acc={a} meta={meta} />
+            ))}
+          </ul>
+        </section>
+      ))}
+    </div>
+  );
+}
+
+/** Pocket Option accounts page: the caller's accounts (the owner sees everyone's, grouped by user). */
+export function AccountsClient() {
+  const me = useMe();
+  const isOwner = me.data?.role === "owner";
+  const accounts = useQuery({ queryKey: ACCOUNTS_KEY, queryFn: ({ signal }) => getJson<PoAccount[]>("/api/po-accounts", signal) });
+  const meta = useQuery({
+    queryKey: ["po-accounts-meta"],
+    queryFn: ({ signal }) => getJson<PoAccountsMeta>("/api/po-accounts/meta", signal),
+    staleTime: 300_000,
+  });
+  const users = useQuery({
+    queryKey: ["users"],
+    queryFn: ({ signal }) => getJson<UserRow[]>("/api/admin/users", signal),
+    enabled: isOwner,
+  });
+
+  if (accounts.isError || meta.isError) return <Alert>Could not load the accounts. Try again in a minute.</Alert>;
+  if (!accounts.data || !meta.data || !me.data) {
+    return <p className="rounded-md border border-border-subtle bg-surface p-4 text-p1 text-muted">Loading accounts</p>;
+  }
+  return (
+    <div className="flex flex-col gap-4">
+      <Panel title={isOwner ? "All accounts" : "Your accounts"}>
+        <AccountList accounts={accounts.data} meta={meta.data} byUser={isOwner} />
+      </Panel>
+      <AddAccount
+        meta={meta.data}
+        meId={me.data.id}
+        users={isOwner ? (users.data?.filter((u) => !u.disabled) ?? null) : null}
+      />
+    </div>
+  );
+}

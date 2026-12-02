@@ -12,7 +12,7 @@ extend-exclude = ["migrations/script.py.mako"]
 select = ["E", "F", "W", "I", "B", "UP"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["app", "po_demo", "conftest", "authkit"]
+known-first-party = ["app", "po_demo", "conftest", "authkit", "fake_po"]
 
 [tool.pytest.ini_options]
 # ../.. is the repo root, so `po_demo` imports from the same source the bot runs
