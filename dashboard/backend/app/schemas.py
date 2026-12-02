@@ -2,6 +2,10 @@
 from pydantic import BaseModel
 
 
+class Liveness(BaseModel):
+    status: str
+
+
 class SourceHealth(BaseModel):
     source: str
     exists: bool

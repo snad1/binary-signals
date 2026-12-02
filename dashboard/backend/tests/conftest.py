@@ -20,6 +20,7 @@ from po_demo.store import Store
 T0 = 1_800_000_000  # 2027-01-15 08:00:00 UTC, a 5-minute boundary
 DAY = 86_400
 PG_PREFIX = "bsdash-test-pg-"
+TEST_SECRET_KEY = "test-only-secret-key-0123456789abcdefghijklmnop"
 STAKES = [1.0, 2.18, 4.74, 10.31, 22.44, 48.84, 106.30, 231.35]
 
 
@@ -81,12 +82,19 @@ def signals_db(tmp_path):
 
 def make_settings(tmp_path, po_db, signals_db, database_url=None):
     return Settings(po_demo_db=po_db, signals_db=signals_db, snapshot_dir=str(tmp_path / "snap"),
-                    database_url=database_url, app_env="testing")
+                    database_url=database_url, app_env="testing", dashboard_secret_key=TEST_SECRET_KEY)
+
+
+def signed_in(app):
+    """The report/health tests run without Postgres; they stand in a signed-in user for the auth dependency."""
+    from app.auth.deps import require_user
+    app.dependency_overrides[require_user] = lambda: None
+    return app
 
 
 @pytest.fixture
 def client(tmp_path, po_db, signals_db):
-    return TestClient(create_app(make_settings(tmp_path, po_db, signals_db)))
+    return TestClient(signed_in(create_app(make_settings(tmp_path, po_db, signals_db))))
 
 
 def _free_port():
@@ -132,3 +140,73 @@ def pg_url():
         yield url
     finally:
         subprocess.run(["docker", "rm", "-f", name], capture_output=True)
+
+
+@pytest.fixture(scope="session")
+def auth_db_url(pg_url):
+    """A second database in the same throwaway server, migrated to head once; the migration tests keep theirs."""
+    import psycopg
+    from alembic import command
+    from alembic.config import Config
+
+    from app.db import make_engine
+    dbname = "bsdash_auth_" + uuid.uuid4().hex[:8]
+    with psycopg.connect(pg_url, autocommit=True) as c:
+        c.execute(f"CREATE DATABASE {dbname}")
+    url = pg_url.rsplit("/", 1)[0] + "/" + dbname
+    eng = make_engine(url)
+    with eng.begin() as con:
+        cfg = Config(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "alembic.ini"))
+        cfg.attributes["connection"] = con
+        cfg.attributes["configure_logging"] = False
+        command.upgrade(cfg, "head")
+    eng.dispose()
+    yield url
+    with psycopg.connect(pg_url, autocommit=True) as c:
+        c.execute(f"DROP DATABASE {dbname} WITH (FORCE)")
+
+
+class FakeClock:
+    """Replaces app.clock.now; tests move time with `advance`."""
+
+    def __init__(self, start):
+        self.t = start
+
+    def __call__(self):
+        return self.t
+
+    def advance(self, **kw):
+        from datetime import timedelta
+        self.t += timedelta(**kw)
+
+
+@pytest.fixture
+def clock(monkeypatch):
+    from datetime import UTC, datetime
+
+    from app import clock as app_clock
+    fc = FakeClock(datetime(2027, 1, 15, 8, 0, 0, tzinfo=UTC))
+    monkeypatch.setattr(app_clock, "now", fc)
+    return fc
+
+
+@pytest.fixture
+def auth_app(auth_db_url, tmp_path, po_db, signals_db, clock):
+    """App on the migrated auth database, emptied before each test."""
+    from sqlalchemy import text
+
+    from app.db import make_engine
+    eng = make_engine(auth_db_url)
+    with eng.begin() as con:
+        con.execute(text("TRUNCATE users, auth_sessions, invites, recovery_codes, login_failures, audit_log, "
+                         "po_accounts RESTART IDENTITY CASCADE"))
+    eng.dispose()
+    app = create_app(make_settings(tmp_path, po_db, signals_db, database_url=auth_db_url))
+    yield app
+    app.state.db.engine.dispose()
+
+
+def browser(app, csrf=True):
+    """A cookie-keeping client over https (the session cookie is Secure), sending the CSRF header by default."""
+    headers = {"X-Requested-With": "bsdash"} if csrf else {}
+    return TestClient(app, base_url="https://testserver", headers=headers)

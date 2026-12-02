@@ -13,10 +13,14 @@ from sqlalchemy.exc import IntegrityError
 from app.db import make_engine, normalize_url
 from app.main import create_app
 from app.models import Base
-from conftest import make_settings
+from conftest import make_settings, signed_in
 
 HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-TABLES = {"users", "auth_sessions", "po_accounts", "channels", "settings", "audit_log"}
+TABLES_0001 = {"users", "auth_sessions", "po_accounts", "channels", "settings", "audit_log"}
+TABLES = TABLES_0001 | {"invites", "recovery_codes", "login_failures"}
+COLS_0002 = {"users": {"totp_confirmed_at", "totp_last_step", "disabled_at"},
+             "auth_sessions": {"token_hash", "stage", "last_2fa_at", "ip", "user_agent"},
+             "audit_log": {"ip", "user_agent"}}
 
 
 def _cfg(con):
@@ -50,13 +54,44 @@ def test_migrations_up_down_up(engine):
         assert _tables(con) == set()
         command.upgrade(_cfg(con), "head")
         assert _tables(con) == TABLES
-        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0001"
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0002"
     with engine.begin() as con:
         command.downgrade(_cfg(con), "base")
         assert _tables(con) == set()
     with engine.begin() as con:
         command.upgrade(_cfg(con), "head")
         assert _tables(con) == TABLES
+
+
+def _columns(con, table):
+    return {c["name"] for c in inspect(con).get_columns(table)}
+
+
+def test_0002_up_and_down_keeps_users_and_drops_old_sessions(engine):
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0001")
+        assert _tables(con) == TABLES_0001
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('a@b.c', 'h') RETURNING id")).scalar()
+        con.execute(text("INSERT INTO auth_sessions(user_id, expires_at, absolute_expires_at) "
+                         "VALUES (:u, now() + interval '1 day', now() + interval '2 days')"), {"u": uid})
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0002")
+        assert _tables(con) == TABLES
+        for table, cols in COLS_0002.items():
+            assert cols <= _columns(con, table)
+        # a session from before 0002 has no token hash, so it cannot survive the upgrade
+        assert con.execute(text("SELECT count(*) FROM auth_sessions")).scalar() == 0
+        assert con.execute(text("SELECT email FROM users")).scalar() == "a@b.c"
+        names = set(con.execute(text("SELECT conname FROM pg_constraint")).scalars())
+        assert {"uq_auth_sessions_token_hash", "ck_auth_sessions_stage", "uq_invites_token_hash",
+                "ck_invites_role"} <= names
+    with engine.begin() as con:
+        command.downgrade(_cfg(con), "0001")
+        assert _tables(con) == TABLES_0001
+        for table, cols in COLS_0002.items():
+            assert not cols & _columns(con, table)
+        assert con.execute(text("SELECT email FROM users")).scalar() == "a@b.c"
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0001"
 
 
 def test_models_match_migration(engine):
@@ -77,17 +112,20 @@ def test_schema_defaults_and_constraints(engine):
         assert (acc.kind, acc.enabled, acc.endpoints) == ("demo", False, {})
         con.execute(text("INSERT INTO settings(account_id, key, value) VALUES (:a, 'base_stake', '1.0')"),
                     {"a": acc.id})
-        sid = con.execute(text("INSERT INTO auth_sessions(user_id, expires_at, absolute_expires_at) "
-                               "VALUES (:u, now() + interval '30 days', now() + interval '90 days') RETURNING id"),
+        sid = con.execute(text("INSERT INTO auth_sessions(user_id, token_hash, expires_at, absolute_expires_at) "
+                               "VALUES (:u, repeat('a', 64), now() + interval '30 days', now() + interval '90 days') "
+                               "RETURNING id"),
                           {"u": uid}).scalar()
         assert len(str(sid)) == 36
+        assert con.execute(text("SELECT stage FROM auth_sessions")).scalar() == "full"
         con.execute(text("INSERT INTO audit_log(user_id, action) VALUES (:u, 'login')"), {"u": uid})
         con.execute(text("DELETE FROM users WHERE id=:u"), {"u": uid})
         assert con.execute(text("SELECT count(*) FROM po_accounts")).scalar() == 0
         assert con.execute(text("SELECT count(*) FROM settings")).scalar() == 0
         assert con.execute(text("SELECT user_id FROM audit_log")).scalar() is None
     for bad in ("INSERT INTO users(email, password_hash, role) VALUES ('x@y.z', 'h', 'admin')",
-                "INSERT INTO channels(chat_id, label) VALUES ('1', 'a'), ('1', 'b')"):
+                "INSERT INTO channels(chat_id, label) VALUES ('1', 'a'), ('1', 'b')",
+                "INSERT INTO invites(token_hash, email, expires_at, role) VALUES ('t', 'a@b.c', now(), 'admin')"):
         with pytest.raises(IntegrityError), engine.begin() as con:
             con.execute(text(bad))
 
@@ -95,7 +133,7 @@ def test_schema_defaults_and_constraints(engine):
 def test_health_with_postgres_reachable(engine, pg_url, tmp_path, po_db, signals_db):
     with engine.begin() as con:
         command.upgrade(_cfg(con), "head")
-    c = TestClient(create_app(make_settings(tmp_path, po_db, signals_db, database_url=pg_url)))
+    c = TestClient(signed_in(create_app(make_settings(tmp_path, po_db, signals_db, database_url=pg_url))))
     h = c.get("/api/health").json()
     assert h["status"] == "ok"
-    assert h["postgres"] == {"configured": True, "reachable": True, "migration": "0001"}
+    assert h["postgres"] == {"configured": True, "reachable": True, "migration": "0002"}

@@ -1,17 +1,14 @@
 # binary-signals dashboard
 
-Web dashboard for the Pocket Option DEMO bot and the signal recorder. Epic 1 (foundations) of
-[docs/dashboard-backlog.md](../docs/dashboard-backlog.md): read-only reports, a health page, and the Postgres schema
-the later epics build on.
-
-> **Not deployed publicly until login (Epic 2) is in.** There is no authentication yet. Run it on localhost or a
-> private network only.
+Web dashboard for the Pocket Option DEMO bot and the signal recorder. Epics 1 (foundations) and 2 (users, login,
+2FA) of [docs/dashboard-backlog.md](../docs/dashboard-backlog.md): read-only reports, a health page, invite-only
+accounts with required TOTP 2FA, and the Postgres schema the later epics build on.
 
 ## Layout
 
 ```
 dashboard/
-  backend/    FastAPI (Python 3.12): /api/health, /api/summary; SQLAlchemy 2 + Alembic for Postgres
+  backend/    FastAPI (Python 3.12): auth, /api/health, /api/summary; SQLAlchemy 2 + Alembic for Postgres
   frontend/   Next.js (App Router, TypeScript, Tailwind v4), dark theme, blue primary
   docker-compose.yml   frontend + backend + postgres, for Coolify
 ```
@@ -21,18 +18,73 @@ Telegram report use the same definitions. A test checks that every number `plain
 
 ## API
 
-- `GET /api/health`: status (`ok` or `degraded`), version, whether each SQLite source is readable and how it was
-  copied, whether Postgres is reachable and its migration revision, and whether the bot's `HALT` file exists.
-- `GET /api/summary?from=&to=`: `from` inclusive, `to` exclusive. Each is a UTC epoch (seconds or milliseconds) or
-  ISO 8601 (`2026-12-02`, `2026-12-02T07:00:00Z`; no zone means UTC). Both optional; none means all time.
-  Returns balance start/end, P&L, P&L per UTC day, ladders finished/won/lost all the way/stopped early, wins per
-  Martingale level, deepest level, biggest stake, most staked in one ladder, biggest drop, peak money at risk,
-  first-entry win rate vs break-even (with a 95% Wilson interval), and one row per source with skipped late and
-  not-on-PO counts.
+- `GET /api/healthz`: liveness for Docker/Coolify, no login, returns only `{"status": "ok"}`.
+- `GET /api/health` (signed in): status (`ok` or `degraded`), version, whether each SQLite source is readable and
+  how it was copied, whether Postgres is reachable and its migration revision, and whether the bot's `HALT` file
+  exists.
+- `GET /api/summary?from=&to=` (signed in): `from` inclusive, `to` exclusive. Each is a UTC epoch (seconds or
+  milliseconds) or ISO 8601 (`2026-12-02`, `2026-12-02T07:00:00Z`; no zone means UTC). Both optional; none means
+  all time. Returns balance start/end, P&L, P&L per UTC day, ladders finished/won/lost all the way/stopped early,
+  wins per Martingale level, deepest level, biggest stake, most staked in one ladder, biggest drop, peak money at
+  risk, first-entry win rate vs break-even (with a 95% Wilson interval), and one row per source with skipped late
+  and not-on-PO counts.
   - Range rule: a ladder belongs to the range of its aligned entry time (created time if it has none); its orders
     and the signals that opened it go with it. Signals that never became a ladder count at the time they were seen.
   - Range presets (Today, Yesterday, 7 days, 30 days, All time, Custom) are turned into UTC in the frontend, in the
     browser's time zone or UTC (picker on the Overview page). "7 days" and "30 days" include today.
+- Auth (`/api/auth/*`): `login`, `2fa`, `enrol/start`, `enrol/confirm`, `me`, `step-up`, `logout`, `logout-all`,
+  `sessions` (list, `DELETE /sessions/{id}`), `recovery-codes` (step-up).
+- Invites: `GET /api/invites/{token}` (preview), `POST /api/invites/accept`.
+- Owner only (`/api/admin/*`): `users`, `users/{id}/disable` and `/enable` (step-up), `invites` (list, create with
+  step-up, `DELETE` to revoke), `audit?limit=&before=&action=`.
+
+Errors from the auth layer are `{"detail": "<plain message>", "code": "<machine code>"}`; the frontend reacts to
+the code (`not_authenticated`, `session_expired`, `mfa_required`, `enrol_required`, `step_up_required`,
+`forbidden`, `csrf`, `too_many_attempts`, `invalid_credentials`, `invalid_code`, `invite_invalid`).
+
+## Users, login and 2FA (Epic 2)
+
+- **Accounts are invite-only.** The owner account is created once from the command line (see Deploying). The
+  owner invites people by email; an invite link works once and for 7 days, and only its SHA-256 is stored. The
+  invitee picks a password (12 to 256 characters) and has to set up 2FA before anything else opens.
+- **Passwords**: argon2id (argon2-cffi defaults: t=3, 64 MiB, p=4). An unknown email still costs one argon2 check
+  against a dummy hash, and both cases answer the same "Email or password is wrong."
+- **Lockout**: 5 failed password or 2FA attempts for one email in 15 minutes lock that email for the rest of the
+  window (unknown emails lock the same way, so lockout does not reveal which accounts exist); 20 failures from one
+  IP in 15 minutes block that IP. Both answer 429.
+- **TOTP**: 30 s, 6 digits, SHA-1 (what every authenticator app supports), codes from one step before or after are
+  accepted, and a code (or any older one) cannot be used twice: the last accepted time step is stored per user.
+  The QR code is rendered on the server as an SVG data URL (segno), so the secret never goes to a third party; it
+  is shown once at enrolment. Secrets are encrypted at rest with Fernet, key derived by HKDF-SHA256 from
+  `DASHBOARD_SECRET_KEY` (a separate key per purpose, so PO session frames in Epic 3 get their own).
+- **Recovery codes**: 10 per user, 80 bits each (`XXXX-XXXX-XXXX-XXXX`), shown once, stored as SHA-256, single use.
+  New ones (Account page) need a step-up and replace all old ones.
+- **Sessions**: a random 256-bit token in the cookie `__Host-bsdash_session` (HttpOnly, Secure, SameSite=Lax,
+  Path=/); the database stores only its SHA-256. Idle expiry is 30 days and slides on use, but the refresh is
+  written at most every 5 minutes; the absolute limit is 90 days from login and the idle expiry never passes it.
+  The token is replaced when the password + 2FA steps finish (no session fixation). Users can list their devices,
+  revoke one, sign out, or sign out everywhere. A password-only session (waiting for the code or for enrolment)
+  lives 15 minutes and can reach nothing but the 2FA endpoints.
+- **Step-up**: `require_recent_2fa(max_age=15 min)` guards sensitive actions (create invite, disable/enable a user,
+  new recovery codes; later PO sessions, REAL switch-on, money settings, channel delete). Older 2FA gives
+  `403 step_up_required`; the frontend shows a code prompt, posts it to `/api/auth/step-up` and retries once.
+- **Roles**: `owner` and `user`. Owner pages and `/api/admin/*` answer 403 to users. `owned()` in
+  `app/auth/deps.py` limits any query on a table with `user_id` to the caller's rows (the owner sees all); Epic 3
+  uses it for PO accounts. The bot report (`/api/summary`, `/api/health`) is visible to every signed-in user for
+  now, because it is a single bot.
+- **CSRF**: cookies are SameSite=Lax and the browser only talks to the same origin, and on top of that every
+  POST/PUT/PATCH/DELETE under `/api/` must carry `X-Requested-With: bsdash` or gets 403 `csrf`. A cross-site form
+  cannot set a custom header, and a cross-site `fetch` that sets one triggers a CORS preflight, which the API never
+  answers with allow headers. Chosen over a double-submit token because it needs no token state and the frontend
+  sets it in one place (`apiFetch`).
+- **Client IP**: the backend is only reachable through the frontend proxy behind Coolify's Traefik, so it takes the
+  last `X-Forwarded-For` entry (the one the proxy added; a forged first hop is ignored). Set
+  `TRUST_FORWARDED_FOR=false` if the backend is ever exposed directly.
+- **Audit log** (`audit_log`, owner page "Audit log"): login success/failure/lockout, 2FA enrolment, recovery code
+  used, recovery codes regenerated, step-up and its failures, invite created/used/revoked, user disabled/enabled,
+  session revoked, logout, logout everywhere, owner created. Each row has user, IP, user agent and time.
+- **Frontend route protection**: `src/proxy.ts` (Next 16's renamed middleware) sends requests without a session
+  cookie to `/login?next=...`; the backend is the authority for validity, stage and role on every call.
 
 ## Reading the bots' live SQLite safely
 
@@ -65,29 +117,36 @@ Backend:
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `DATABASE_URL` | unset | Postgres URL (`postgres://`, `postgresql://` or `postgresql+psycopg://`). Unset: health says "not configured" and migrations are skipped on start. |
+| `DATABASE_URL` | unset | Postgres URL (`postgres://`, `postgresql://` or `postgresql+psycopg://`). Unset: health says "not configured", migrations are skipped on start and sign-in answers 503. |
+| `DASHBOARD_SECRET_KEY` | unset | At least 32 characters; encrypts the 2FA secrets. **Required in production** (the app refuses to start without it). Elsewhere a random per-process key is used. Changing or losing it means every user has to set up 2FA again. |
+| `COOKIE_SECURE` | `true` | `false` only for local development over plain http on a host other than localhost (the cookie is then `bsdash_session` without `Secure`). |
+| `TRUST_FORWARDED_FOR` | `true` | take the client IP from the last `X-Forwarded-For` entry (see above) |
 | `PO_DEMO_DB` | `/data/po-demo/po_demo.db` | bot database (read-only) |
 | `SIGNALS_DB` | `/data/binary-signals/signals.db` | recorder database (read-only) |
 | `SNAPSHOT_DIR` | `/tmp/bsdash-snapshots` | where the copies live |
 | `SNAPSHOT_MAX_AGE_S` | `60` | refresh interval |
-| `APP_ENV` | `production` | `production` hides `/api/docs` and `/api/openapi.json` |
+| `APP_ENV` | `production` | `production` hides `/api/docs` and `/api/openapi.json` and requires `DASHBOARD_SECRET_KEY` |
 
 Frontend: `BACKEND_URL` (default `http://localhost:8000`), read at request time by the `/api/*` proxy route.
 
-Compose: `POSTGRES_PASSWORD` (required), `PO_DEMO_DATA_DIR`, `SIGNALS_DATA_DIR` (host paths, default the `/opt`
-data dirs).
+Compose: `POSTGRES_PASSWORD` and `DASHBOARD_SECRET_KEY` (both required), `PO_DEMO_DATA_DIR`, `SIGNALS_DATA_DIR`
+(host paths, default the `/opt` data dirs).
 
 ## Run locally
 
-Backend (from `dashboard/backend`; `../..` puts `po_demo` on the path):
+Backend (from `dashboard/backend`; `../..` puts `po_demo` on the path; needs a local Postgres for sign-in):
 
 ```bash
 uv venv --python 3.12 .venv && VIRTUAL_ENV=.venv uv pip install -r requirements-dev.txt
+export DATABASE_URL=postgresql://user:pass@localhost:5432/bsdash_dev
+.venv/bin/alembic upgrade head
+PYTHONPATH=.:../.. .venv/bin/python -m app.cli create-owner --email you@example.com
 PO_DEMO_DB=/path/to/copy/po_demo.db SIGNALS_DB=/path/to/copy/signals.db APP_ENV=development \
-  PYTHONPATH=.:../.. .venv/bin/uvicorn app.main:app --reload --port 8000
+  PYTHONPATH=.:../.. .venv/bin/uvicorn --factory app.main:create_app --reload --port 8000
 ```
 
-Use a copy of the databases on your machine, never the live `/opt` files over a network share.
+Use a copy of the databases on your machine, never the live `/opt` files over a network share. Browse via
+`http://localhost:3000`: browsers accept the `Secure` session cookie on localhost.
 
 Frontend (from `dashboard/frontend`):
 
@@ -111,6 +170,9 @@ npm run lint && npm run typecheck && NODE_ENV=test npx vitest run && npm run bui
 ```
 
 Tests use temp files only: the fixture `po_demo.db` is built with the bot's own `Store` in pytest's `tmp_path`.
+The auth tests run against a second database in the same throwaway Postgres and move a fake clock
+(`app.clock.now`) to prove the 30-day idle and 90-day absolute limits, TOTP replay, lockout windows and invite
+expiry.
 
 ## Database migrations
 
@@ -120,21 +182,27 @@ DATABASE_URL=postgresql://... .venv/bin/alembic upgrade head     # or: downgrade
 ```
 
 The backend container runs `alembic upgrade head` on start when `DATABASE_URL` is set (one replica only).
-Schema (revision `0001`): `users`, `auth_sessions`, `po_accounts`, `channels`, `settings`, `audit_log`. Secret
-columns (`totp_secret_enc`, `session_enc`) hold ciphertext only; the encryption itself arrives with Epic 2/3.
+Schema: revision `0001` has `users`, `auth_sessions`, `po_accounts`, `channels`, `settings`, `audit_log`;
+`0002` adds session token hash, stage, last 2FA time, IP and user agent to `auth_sessions`, TOTP state and
+`disabled_at` to `users`, IP and user agent to `audit_log`, and the tables `invites`, `recovery_codes` and
+`login_failures`. Upgrading to `0002` deletes any `auth_sessions` rows (they have no token hash). Secret columns
+(`totp_secret_enc`, `session_enc`) hold ciphertext only.
 
 ## Deploying with Coolify (binary.snadstudio.com)
 
-Not before Epic 2. When it is time:
-
 1. Coolify: New resource, Docker Compose, this GitHub repo and branch, base directory `/`, compose file
    `/dashboard/docker-compose.yml`. Coolify builds the backend with the repo root as context (it needs `po_demo/`).
-2. Environment: set `POSTGRES_PASSWORD` (long random). Leave the data dir defaults unless the paths change.
+2. Environment: set `POSTGRES_PASSWORD` (long random) and `DASHBOARD_SECRET_KEY` (for example
+   `python3 -c "import secrets; print(secrets.token_urlsafe(48))"`), and keep a copy of the key somewhere safe.
+   Leave the data dir defaults unless the paths change.
 3. Domain: give only the `frontend` service the domain `https://binary.snadstudio.com` (port 3000). The DNS A
    record already points at 173.212.231.131; Coolify's proxy gets the certificate. `backend` and `postgres` get no
    domain and stay on the internal network; the frontend proxies `/api` to `http://backend:8000`.
-4. Deploy, then open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0001`.
-5. Compare Overview > "All time" with the latest 07:00 report: the report is all-time, so the numbers should match
+4. Deploy, then create the owner once, in the backend container (Coolify terminal, or
+   `docker exec -it <backend container> python -m app.cli create-owner --email you@example.com`). The password is
+   asked twice and not echoed. Sign in at `/login`, scan the QR code, save the recovery codes.
+5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0002`.
+6. Compare Overview > "All time" with the latest 07:00 report: the report is all-time, so the numbers should match
    (up to the ladders that finished between 07:00 and now).
 
 The named volume `bsdash-pg` holds the dashboard database; back it up before Epic 9 moves config into it.

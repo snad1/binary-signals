@@ -1,22 +1,45 @@
-"""FastAPI app: /api/health and /api/summary. Read-only over the bots' data; no auth yet (Epic 2)."""
+"""FastAPI app: auth (Epic 2), /api/healthz (unauthenticated liveness), /api/health and /api/summary (signed in).
+
+Read-only over the bots' data. Start with `uvicorn --factory app.main:create_app`.
+"""
 import dataclasses
 import logging
 import os
+import secrets
 import time
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
+from sqlalchemy.orm import sessionmaker
 
 from po_demo import report
 
 from . import __version__
+from .auth import admin, routes
+from .auth.core import AuthError
+from .auth.deps import auth_error_handler, csrf_guard, require_user
+from .auth.security import SecretBox
 from .db import Database
-from .schemas import Health, Summary
-from .settings import Settings, get_settings
+from .schemas import Health, Liveness, Summary
+from .settings import MIN_SECRET_KEY_LEN, Settings, get_settings
 from .snapshot import Snapshot, SourceUnavailable
 from .summary import summarize
 from .timeparse import BadInstant, parse_instant
 
 log = logging.getLogger(__name__)
+
+
+def _secret_key(settings: Settings) -> str:
+    """DASHBOARD_SECRET_KEY, mandatory in production. Elsewhere a random per-process key stands in, so 2FA set up
+    in a dev run stops working after a restart."""
+    key = settings.dashboard_secret_key
+    if key:
+        if len(key) < MIN_SECRET_KEY_LEN:
+            raise RuntimeError(f"DASHBOARD_SECRET_KEY must be at least {MIN_SECRET_KEY_LEN} characters")
+        return key
+    if settings.is_production:
+        raise RuntimeError("DASHBOARD_SECRET_KEY is not set; refusing to start in production")
+    log.warning("DASHBOARD_SECRET_KEY not set: using a temporary key (APP_ENV=%s)", settings.app_env)
+    return secrets.token_urlsafe(48)
 
 
 def create_app(settings: Settings | None = None) -> FastAPI:
@@ -25,14 +48,27 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app = FastAPI(title="binary-signals dashboard", version=__version__, docs_url=docs, redoc_url=None,
                   openapi_url=None if settings.is_production else "/api/openapi.json")
     app.state.settings = settings
+    app.state.totp_box = SecretBox(_secret_key(settings), "totp")
     app.state.po = Snapshot("po_demo", settings.po_demo_db, settings.snapshot_dir, settings.snapshot_max_age_s)
     app.state.signals = Snapshot("signals", settings.signals_db, settings.snapshot_dir, settings.snapshot_max_age_s)
     app.state.db = Database(settings.database_url)
+    app.state.sessionmaker = (sessionmaker(app.state.db.engine, expire_on_commit=False)
+                              if app.state.db.engine is not None else None)
+    app.add_exception_handler(AuthError, auth_error_handler)
+    app.middleware("http")(csrf_guard)
+    app.include_router(routes.router)
+    app.include_router(routes.invites)
+    app.include_router(admin.router)
 
     def halted() -> bool:
         return os.path.exists(os.path.join(os.path.dirname(os.path.abspath(settings.po_demo_db)), "HALT"))
 
-    @app.get("/api/health", response_model=Health)
+    @app.get("/api/healthz", response_model=Liveness)
+    def healthz() -> Liveness:
+        """Liveness for Docker/Coolify: no auth, no details."""
+        return Liveness(status="ok")
+
+    @app.get("/api/health", response_model=Health, dependencies=[Depends(require_user)])
     def health(request: Request) -> Health:
         po = request.app.state.po.status()
         sig = request.app.state.signals.status()
@@ -44,7 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             postgres={"configured": reachable is not None, "reachable": reachable, "migration": rev},
             halted=halted())
 
-    @app.get("/api/summary", response_model=Summary)
+    @app.get("/api/summary", response_model=Summary, dependencies=[Depends(require_user)])
     def summary(request: Request,
                 from_: str | None = Query(None, alias="from", description="UTC epoch seconds/ms or ISO 8601"),
                 to: str | None = Query(None, description="exclusive end; UTC epoch seconds/ms or ISO 8601")) -> Summary:
@@ -63,6 +99,3 @@ def create_app(settings: Settings | None = None) -> FastAPI:
                                    data_as_of=snap.status().snapshot_at))
 
     return app
-
-
-app = create_app()

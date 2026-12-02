@@ -108,8 +108,8 @@ def test_summary_503_when_bot_db_missing(tmp_path, signals_db):
     from fastapi.testclient import TestClient
 
     from app.main import create_app
-    from conftest import make_settings
-    c = TestClient(create_app(make_settings(tmp_path, str(tmp_path / "nope.db"), signals_db)))
+    from conftest import make_settings, signed_in
+    c = TestClient(signed_in(create_app(make_settings(tmp_path, str(tmp_path / "nope.db"), signals_db))))
     r = c.get("/api/summary")
     assert r.status_code == 503
     assert "not readable" in r.json()["detail"]
