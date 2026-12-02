@@ -1,4 +1,4 @@
-"""FastAPI app: auth (Epic 2), /api/healthz (unauthenticated liveness), /api/health and /api/summary (signed in).
+"""FastAPI app: auth (Epic 2), /api/healthz (open liveness), /api/health and /api/summary (owner only, Epic 3).
 
 Read-only over the bots' data. Start with `uvicorn --factory app.main:create_app`.
 """
@@ -16,7 +16,7 @@ from po_demo import report
 from . import __version__
 from .auth import admin, routes
 from .auth.core import AuthError
-from .auth.deps import auth_error_handler, csrf_guard, require_user
+from .auth.deps import auth_error_handler, csrf_guard, require_owner
 from .auth.security import SecretBox
 from .db import Database
 from .schemas import Health, Liveness, Summary
@@ -68,7 +68,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         """Liveness for Docker/Coolify: no auth, no details."""
         return Liveness(status="ok")
 
-    @app.get("/api/health", response_model=Health, dependencies=[Depends(require_user)])
+    @app.get("/api/health", response_model=Health, dependencies=[Depends(require_owner)])
     def health(request: Request) -> Health:
         po = request.app.state.po.status()
         sig = request.app.state.signals.status()
@@ -80,7 +80,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             postgres={"configured": reachable is not None, "reachable": reachable, "migration": rev},
             halted=halted())
 
-    @app.get("/api/summary", response_model=Summary, dependencies=[Depends(require_user)])
+    @app.get("/api/summary", response_model=Summary, dependencies=[Depends(require_owner)])
     def summary(request: Request,
                 from_: str | None = Query(None, alias="from", description="UTC epoch seconds/ms or ISO 8601"),
                 to: str | None = Query(None, description="exclusive end; UTC epoch seconds/ms or ISO 8601")) -> Summary:
