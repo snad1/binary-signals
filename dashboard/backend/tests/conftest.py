@@ -87,8 +87,9 @@ def make_settings(tmp_path, po_db, signals_db, database_url=None):
 
 def signed_in(app):
     """The report/health tests run without Postgres; they stand in a signed-in user for the auth dependency."""
-    from app.auth.deps import require_user
+    from app.auth.deps import require_owner, require_user
     app.dependency_overrides[require_user] = lambda: None
+    app.dependency_overrides[require_owner] = lambda: None
     return app
 
 

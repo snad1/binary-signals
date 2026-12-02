@@ -27,7 +27,7 @@ def test_login_then_2fa_gives_a_full_session_with_safe_cookie(auth_app, clock):
     assert r.status_code == 200
     # a new token after 2FA: the pre-2FA cookie value is dead (no session fixation)
     assert session_cookie(c) != pending
-    assert c.get("/api/summary").status_code == 200
+    assert c.get("/api/auth/sessions").status_code == 200
     me = c.get("/api/auth/me").json()
     assert (me["email"], me["role"], me["stage"]) == ("b@x.io", "user", "full")
     old = browser(auth_app)
@@ -136,7 +136,7 @@ def test_enrolment_qr_recovery_codes_and_single_use(auth_app, clock):
     assert r.status_code == 200
     codes = r.json()["recovery_codes"]
     assert len(codes) == len(set(codes)) == policy.RECOVERY_CODE_COUNT
-    assert c.get("/api/summary").status_code == 200
+    assert c.get("/api/auth/sessions").status_code == 200
     assert c.post("/api/auth/enrol/start").status_code == 400  # cannot re-enrol over a working authenticator
     assert c.get("/api/auth/me").json()["recovery_codes_left"] == 10
     assert c.post("/api/auth/logout").status_code == 200

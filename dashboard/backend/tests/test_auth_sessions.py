@@ -24,7 +24,7 @@ def test_session_alive_just_before_30_idle_days(auth_app, clock):
     _, secret = make_user(auth_app, "a@x.io")
     c = sign_in(auth_app, clock, "a@x.io", secret)
     clock.advance(days=29, hours=23)
-    assert c.get("/api/summary").status_code == 200
+    assert c.get("/api/auth/sessions").status_code == 200
 
 
 def test_active_session_still_dies_at_90_days(auth_app, clock):

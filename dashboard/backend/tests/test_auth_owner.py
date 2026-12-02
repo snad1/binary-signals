@@ -180,3 +180,15 @@ def test_cli_rejects_mismatched_or_short_passwords(auth_app, auth_db_url, monkey
             assert db.scalar(select(User)) is None
     finally:
         get_settings.cache_clear()
+
+
+def test_bot_figures_are_owner_only_until_epic_3(auth_app, clock, owner):
+    # Snad 2026-12-02: until users have their own PO accounts, only the owner sees the demo bot numbers.
+    _, _, boss = owner
+    assert boss.get("/api/summary").status_code == 200
+    assert boss.get("/api/health").status_code == 200
+    _, secret = make_user(auth_app, "member@x.io")
+    member = sign_in(auth_app, clock, "member@x.io", secret)
+    assert member.get("/api/summary").status_code == 403
+    assert member.get("/api/health").status_code == 403
+    assert member.get("/api/healthz").status_code == 200

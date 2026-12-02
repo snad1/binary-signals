@@ -10,8 +10,8 @@ import { IconHealth, IconList, IconOverview, IconShield, IconUsers } from "./ico
 type Item = { href: string; label: string; icon: ComponentType<SVGProps<SVGSVGElement>>; owner?: boolean };
 
 const ITEMS: Item[] = [
-  { href: "/", label: "Overview", icon: IconOverview },
-  { href: "/health", label: "Health", icon: IconHealth },
+  { href: "/", label: "Overview", icon: IconOverview },   // owner-only data until Epic 3; others see a note
+  { href: "/health", label: "Health", icon: IconHealth, owner: true },
   { href: "/account", label: "Account", icon: IconShield },
   { href: "/owner/users", label: "Users", icon: IconUsers, owner: true },
   { href: "/owner/audit", label: "Audit log", icon: IconList, owner: true },

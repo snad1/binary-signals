@@ -12,6 +12,8 @@ import { SummaryView } from "./SummaryView";
 const noop = () => () => {};
 
 function errorText(err: unknown): string {
+  if (err instanceof ApiError && err.status === 403)
+    return "The demo bot figures are for the owner only until you have your own Pocket Option accounts.";
   if (err instanceof ApiError && err.status === 422) return "Check the dates: From must be before To.";
   if (err instanceof ApiError && err.status === 503) return "The bot data is not readable right now. See Health.";
   return "Could not load the numbers. See Health for what is down.";
