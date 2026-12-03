@@ -9,6 +9,10 @@ imports the recorder's channels as ready, and the demo bot's traded channels ont
 
 `python -m app.cli import-money-settings --po-config <config.json> --account-id N`: saves the money settings the
 demo bot runs with that file as a new version of account N (see app/money/seed.py). Safe to run twice.
+
+`python -m app.cli bot-token --account-id N [--revoke]`: creates (or rotates) the bot token of DEMO account N and
+prints it ONCE on stdout, nothing else; pipe it straight into the bot's token file. Only its SHA-256 is stored.
+`--revoke` deletes it. Needs shell access to the backend container, which only the owner has.
 """
 import argparse
 import getpass
@@ -21,6 +25,7 @@ from . import clock
 from .auth import policy
 from .auth.schemas import InviteIn
 from .auth.security import hash_password
+from .botapi import tokens
 from .channels.seed import import_channels
 from .db import make_engine
 from .models import AuditLog, User
@@ -58,6 +63,27 @@ def _database_url() -> str:
     return url
 
 
+def _bot_token(account_id: int, revoke: bool) -> int:
+    """The token goes to stdout alone (so `> file` captures exactly it); every message goes to stderr."""
+    engine = make_engine(_database_url())
+    try:
+        with Session(engine, expire_on_commit=False) as db:
+            if revoke:
+                gone = tokens.revoke(db, account_id)
+                print("Bot token revoked." if gone else "This account had no bot token.", file=sys.stderr)
+                return 0
+            try:
+                token, rotated = tokens.issue(db, account_id)
+            except tokens.TokenError as e:
+                raise SystemExit(str(e)) from None
+    finally:
+        engine.dispose()
+    print(token)
+    print(("Bot token rotated: the old one no longer works. " if rotated else "Bot token created. ")
+          + "It is shown only this once.", file=sys.stderr)
+    return 0
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="python -m app.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -70,7 +96,13 @@ def main(argv: list[str] | None = None) -> int:
     money = sub.add_parser("import-money-settings", help="import the demo bot's money settings into one PO account")
     money.add_argument("--po-config", required=True, help="a copy of the po-demo config.json")
     money.add_argument("--account-id", type=int, required=True, help="the PO account to save them on")
+    bot = sub.add_parser("bot-token", help="create or rotate a DEMO account's bot token (printed once on stdout)")
+    bot.add_argument("--account-id", type=int, required=True, help="the PO account the bot runs")
+    bot.add_argument("--revoke", action="store_true", help="delete the token instead")
     args = parser.parse_args(argv)
+
+    if args.command == "bot-token":
+        return _bot_token(args.account_id, args.revoke)
 
     if args.command in ("import-channels", "import-money-settings"):
         engine = make_engine(_database_url())

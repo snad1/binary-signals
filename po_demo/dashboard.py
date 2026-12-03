@@ -1,0 +1,371 @@
+"""Dashboard mode (Epic 8 phase A): the bot pulls its channels, money settings and controls from the dashboard's
+internal bot API and reports its status back.
+
+Safety rules kept here:
+- Only a complete, valid payload is ever used (the money values go through po_demo.money_rules.validate, the same
+  check the dashboard saves with); anything else keeps the last good config.
+- The last good config is cached in the bot's own data dir (written atomically) and used when the dashboard is
+  unreachable; with no cache the bot runs on config.json, exactly like file mode.
+- A REAL-kind account is refused: this bot is demo only, and the demo lock in guard.py is never switched off.
+- The token is read from a file, sent only as a bearer header to the configured URL (no proxies, no redirects) and
+  never logged. Plain http is accepted for loopback hosts only.
+"""
+import dataclasses
+import json
+import logging
+import os
+import re
+import tempfile
+import urllib.error
+import urllib.request
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+
+from . import money_rules
+
+log = logging.getLogger("po_demo.dashboard")
+
+SCHEMA = 1
+LOOPBACK_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
+_VERSION_RE = re.compile(r"^[0-9a-f]{8,64}$")
+_CHAT_RE = re.compile(r"^\d{1,20}$")
+_HALT_LINE_RE = re.compile(r"^(\d{9,11}) +(\S.*)$")
+
+
+class DashboardError(Exception):
+    """The dashboard could not be reached or answered with an error status."""
+
+
+class InvalidConfig(Exception):
+    """The payload is incomplete or breaks a rule; the bot keeps its last good config."""
+
+
+class RealAccountRefused(InvalidConfig):
+    """The dashboard account is REAL: this demo bot never runs on it."""
+
+
+@dataclass(frozen=True)
+class Controls:
+    """Desired control state. The default (no dashboard) is: new ladders allowed, no stop, no HALT request."""
+    version: int = 0
+    new_ladders_paused: bool = False
+    stop_after_current: bool = False
+    halt_clear_requested_utc: float | None = None
+    halt_clear_confirmed: bool = False
+
+
+@dataclass(frozen=True)
+class RemoteConfig:
+    version: str
+    account_id: int
+    enabled: bool
+    channels: dict
+    money: dict
+    money_version: int
+    controls: Controls
+    raw: dict = field(repr=False, compare=False)
+
+
+def _is_int(v):
+    return isinstance(v, int) and not isinstance(v, bool)
+
+
+def _is_num(v):
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+def parse_config(payload, account_id):
+    """Validate a config payload from the dashboard (or the cache) as a whole. Raises InvalidConfig with a short
+    plain reason, RealAccountRefused for a REAL account. Nothing partial is ever returned."""
+    if not isinstance(payload, dict) or payload.get("schema") != SCHEMA:
+        raise InvalidConfig("unknown payload schema")
+    version = payload.get("version")
+    if not isinstance(version, str) or not _VERSION_RE.match(version):
+        raise InvalidConfig("missing or malformed version")
+    acc = payload.get("account")
+    if not isinstance(acc, dict) or acc.get("id") != account_id:
+        raise InvalidConfig(f"payload is not for account {account_id}")
+    if acc.get("kind") == "real":
+        raise RealAccountRefused(f"account {account_id} is a REAL account; this demo bot refuses it")
+    if acc.get("kind") != "demo":
+        raise InvalidConfig("account kind is not demo")
+    if not isinstance(acc.get("enabled"), bool):
+        raise InvalidConfig("account enabled flag missing")
+    chans = payload.get("channels")
+    if not isinstance(chans, dict):
+        raise InvalidConfig("channels missing")
+    for k, v in chans.items():
+        if not (isinstance(k, str) and _CHAT_RE.match(k) and isinstance(v, str) and 0 < len(v) <= 200):
+            raise InvalidConfig("a channel entry is malformed")
+    money = payload.get("money")
+    if not isinstance(money, dict) or not _is_int(money.get("version")) or not isinstance(money.get("values"), dict):
+        raise InvalidConfig("money settings missing")
+    values = money["values"]
+    unknown = set(values) - set(money_rules.KEYS)
+    if unknown:
+        raise InvalidConfig(f"unknown money keys: {', '.join(sorted(unknown))}")
+    errors = money_rules.validate(values)
+    if errors:
+        raise InvalidConfig("money settings invalid: " + "; ".join(f"{k}: {m}" for k, m in sorted(errors.items())))
+    ctl = payload.get("controls")
+    if not isinstance(ctl, dict) or not _is_int(ctl.get("version")):
+        raise InvalidConfig("controls missing")
+    if ctl.get("new_ladders") not in ("allowed", "paused") or not isinstance(ctl.get("stop_after_current"), bool):
+        raise InvalidConfig("controls malformed")
+    hc = ctl.get("halt_clear")
+    if hc is not None and not (isinstance(hc, dict) and _is_num(hc.get("requested_at"))
+                               and isinstance(hc.get("step_up_confirmed"), bool)):
+        raise InvalidConfig("halt clear request malformed")
+    controls = Controls(version=ctl["version"], new_ladders_paused=ctl["new_ladders"] == "paused",
+                        stop_after_current=ctl["stop_after_current"],
+                        halt_clear_requested_utc=float(hc["requested_at"]) if hc else None,
+                        halt_clear_confirmed=bool(hc and hc["step_up_confirmed"]))
+    return RemoteConfig(version=version, account_id=account_id, enabled=acc["enabled"], channels=dict(chans),
+                        money=dict(values), money_version=money["version"], controls=controls, raw=payload)
+
+
+def check_url(url):
+    """Raise ValueError unless url is https, or http on a loopback host (the internal API is never public)."""
+    p = urlsplit(url)
+    if p.scheme == "https" and p.hostname:
+        return url.rstrip("/")
+    if p.scheme == "http" and (p.hostname or "") in LOOPBACK_HOSTS:
+        return url.rstrip("/")
+    raise ValueError("dashboard_url must be https, or http on 127.0.0.1/localhost")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        raise urllib.error.HTTPError(req.full_url, code, "redirect refused", headers, fp)
+
+
+def read_token(path):
+    """The bot token, or None when the file is missing or empty. Never logged."""
+    try:
+        with open(path) as f:
+            tok = f.read().strip()
+    except OSError:
+        return None
+    return tok or None
+
+
+class DashboardClient:
+    """Blocking HTTP client for the internal bot API (call it from a thread)."""
+
+    def __init__(self, base_url, account_id, token, timeout=10.0):
+        self.base = check_url(base_url)
+        self.account_id = int(account_id)
+        self._token = token
+        self.timeout = timeout
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+    def _url(self, what):
+        return f"{self.base}/internal/bot/accounts/{self.account_id}/{what}"
+
+    def _call(self, req):
+        req.add_header("Authorization", f"Bearer {self._token}")
+        req.add_header("Accept", "application/json")
+        try:
+            with self._opener.open(req, timeout=self.timeout) as r:
+                return r.status, r.headers, r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 304:
+                return 304, e.headers, b""
+            raise DashboardError(f"dashboard answered {e.code}") from None
+        except (urllib.error.URLError, OSError, ValueError) as e:
+            raise DashboardError(f"dashboard unreachable ({type(e).__name__})") from None
+
+    def fetch_config(self, etag=None):
+        """(payload, etag) or (None, etag) when unchanged (304). Raises DashboardError."""
+        req = urllib.request.Request(self._url("config"), method="GET")
+        if etag:
+            req.add_header("If-None-Match", f'"{etag}"')
+        status, headers, body = self._call(req)
+        if status == 304:
+            return None, etag
+        try:
+            payload = json.loads(body)
+        except ValueError:
+            raise DashboardError("dashboard answered with invalid JSON") from None
+        return payload, (headers.get("ETag") or "").strip('"') or None
+
+    def post_status(self, body):
+        data = json.dumps(body).encode()
+        req = urllib.request.Request(self._url("status"), data=data, method="POST",
+                                     headers={"Content-Type": "application/json"})
+        self._call(req)
+
+
+def save_cache(path, payload):
+    """Write the last good payload atomically (temp file in the same dir, fsync, rename)."""
+    d = os.path.dirname(os.path.abspath(path))
+    os.makedirs(d, exist_ok=True)
+    fd, tmp = tempfile.mkstemp(prefix=".dashboard_config.", dir=d)
+    try:
+        with os.fdopen(fd, "w") as f:
+            json.dump(payload, f, sort_keys=True)
+            f.flush()
+            os.fsync(f.fileno())
+        os.replace(tmp, path)
+    except BaseException:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
+    try:
+        dfd = os.open(d, os.O_RDONLY)
+        try:
+            os.fsync(dfd)
+        finally:
+            os.close(dfd)
+    except OSError:
+        pass
+
+
+def load_cache(path, account_id):
+    """The cached config if present and still valid for this account, else None."""
+    try:
+        with open(path) as f:
+            payload = json.load(f)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError) as e:
+        log.warning("dashboard cache unreadable (%s); ignoring it", type(e).__name__)
+        return None
+    try:
+        return parse_config(payload, account_id)
+    except InvalidConfig as e:
+        log.warning("dashboard cache refused: %s", e)
+        return None
+
+
+def halt_cause(halt_path):
+    """(time of the newest recorded cause, its reason) from the HALT file the demo guard writes
+    (`<epoch> <reason>` per line), or None when the file is missing or holds no recorded cause."""
+    try:
+        with open(halt_path) as f:
+            lines = f.read().splitlines()
+    except OSError:
+        return None
+    causes = [(int(m.group(1)), m.group(2)) for m in (_HALT_LINE_RE.match(x.strip()) for x in lines) if m]
+    return max(causes) if causes else None
+
+
+def may_clear_halt(halt_path, controls):
+    """(allowed, plain reason). Allowed only when the HALT file records its cause and a 2FA-confirmed clear request
+    was made after that cause was written. The demo lock itself is never touched."""
+    if not os.path.exists(halt_path):
+        return False, "no HALT file"
+    if controls.halt_clear_requested_utc is None:
+        return False, "no clear request"
+    if not controls.halt_clear_confirmed:
+        return False, "clear request was not confirmed with 2FA"
+    cause = halt_cause(halt_path)
+    if cause is None:
+        return False, "HALT cause is not recorded; remove it by hand after checking"
+    if controls.halt_clear_requested_utc <= cause[0]:
+        return False, "clear request is older than the HALT"
+    return True, f"clearing HALT ({cause[1][:120]})"
+
+
+class Sync:
+    """Where the bot's settings come from in dashboard mode: the dashboard, else the cached last good config, else
+    config.json (`base`). Thread-safe enough for its use: one sync loop calls refresh/push."""
+
+    def __init__(self, base, client, cache_path):
+        self.base = base
+        self.client = client
+        self.cache_path = cache_path
+        self.current = None
+        self.source = "file"
+        self.etag = None
+        self.last_error = None
+        self.real_refused = False
+
+    @classmethod
+    def from_settings(cls, settings):
+        token = read_token(settings.dashboard_token_path)
+        client = None
+        if token is None:
+            log.error("dashboard mode: no token at %s; using the cache or config.json", settings.dashboard_token_path)
+        else:
+            client = DashboardClient(settings.dashboard_url, settings.dashboard_account_id, token,
+                                     settings.dashboard_timeout_s)
+        sync = cls(settings, client, settings.dashboard_cache_path)
+        if client is None:
+            sync.last_error = "no dashboard token file"
+        return sync
+
+    def load_cache(self):
+        cached = load_cache(self.cache_path, self.base.dashboard_account_id)
+        if cached is not None:
+            self.current, self.source = cached, "cache"
+            log.info("dashboard cache loaded: version %s", cached.version)
+        return cached
+
+    def refresh(self):
+        """Pull the config once. True when a new valid config was taken (cached on disk as well)."""
+        if self.client is None:
+            return False
+        try:
+            payload, etag = self.client.fetch_config(self.etag if self.current is not None else None)
+        except DashboardError as e:
+            self._failed(str(e))
+            return False
+        if payload is None:
+            self.source, self.last_error = "dashboard", None
+            return False
+        try:
+            rc = parse_config(payload, self.base.dashboard_account_id)
+        except RealAccountRefused as e:
+            self.real_refused = True
+            self._failed(f"refused: {e}", level=logging.ERROR)
+            return False
+        except InvalidConfig as e:
+            self._failed(f"invalid config refused: {e}")
+            return False
+        self.real_refused = False
+        self.etag, self.last_error = etag or rc.version, None
+        changed = self.current is None or rc.version != self.current.version
+        self.current, self.source = rc, "dashboard"
+        if changed:
+            try:
+                save_cache(self.cache_path, payload)
+            except OSError as e:
+                log.warning("could not write the dashboard cache: %s", type(e).__name__)
+            log.info("dashboard config %s taken: money v%s, controls v%s, %d channels%s", rc.version,
+                     rc.money_version, rc.controls.version, len(rc.channels), "" if rc.enabled else ", account off")
+        return changed
+
+    def _failed(self, why, level=logging.WARNING):
+        if why != self.last_error:
+            log.log(level, "dashboard: %s; keeping %s", why,
+                    f"config {self.current.version}" if self.current else "config.json")
+        self.last_error = why
+        if self.current is not None and self.source == "dashboard":
+            self.source = "cache"
+
+    def settings(self):
+        """A fresh Settings for new ladders: config.json plus the dashboard's channels and money settings."""
+        if self.current is None:
+            return dataclasses.replace(self.base)
+        return self.base.with_dashboard(self.current.channels, money_rules.to_po_config(self.current.money))
+
+    def controls(self):
+        return self.current.controls if self.current is not None else Controls()
+
+    def enabled(self):
+        return self.current.enabled if self.current is not None else True
+
+    def push(self, body):
+        """Send one status report. False when it could not be delivered (logged once per distinct error)."""
+        if self.client is None:
+            return False
+        try:
+            self.client.post_status(body)
+            return True
+        except DashboardError as e:
+            if str(e) != self.last_error:
+                log.warning("status push: %s", e)
+            return False

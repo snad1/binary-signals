@@ -517,6 +517,31 @@ export interface ControlState {
   halt_clear_requested_at: string | null;
 }
 
+export interface BotLink {
+  received_at: string;
+  heartbeat_age_s: number;
+  heartbeat_stale: boolean;
+  connected: boolean;
+  demo_verified: boolean;
+  balance: number | null;
+  state: "running" | "paused" | "stopping" | "stopped" | "disabled" | "halted";
+  source: "dashboard" | "cache" | "file";
+  halted: boolean;
+  halt_reason: string | null;
+  applied_version: string | null;
+  latest_version: string;
+  in_sync: boolean;
+  mismatch_since: string | null;
+  version_warning: boolean;
+  applied_money_version: number | null;
+  latest_money_version: number;
+  applied_control_version: number | null;
+  running: number | null;
+  scheduled: number | null;
+  note: string | null;
+  bot_version: string | null;
+}
+
 export interface AccountControl {
   account_id: number;
   label: string;
@@ -530,6 +555,8 @@ export interface AccountControl {
   updated_at: string | null;
   updated_by: string | null;
   applied_at: string | null;
+  /** The bot's newest status report (Epic 8); null until a bot in dashboard mode has reported for this account. */
+  bot: BotLink | null;
 }
 
 export interface ControlVersion {

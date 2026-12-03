@@ -90,6 +90,13 @@ Per PO account, all editable (step-up 2FA for REAL):
 - 8.1 The bot reads accounts, channels and settings from the dashboard DB instead of `config.json`.
 - 8.2 One worker per active PO account, isolated (a fault or HALT in one does not stop the others).
 - 8.3 Settings reload without a restart; running ladders are never cut.
+- Phase A built (branch feat/bot-reads-dashboard): the existing po-demo bot, opt-in with `"settings_source":
+  "dashboard"`, pulls channels, money settings and controls every 30 s from an internal bot API on a loopback-only
+  port (per-account bot token, stored hashed), applies them to new ladders only, caches the last good config and
+  falls back to `config.json`, refuses REAL accounts and invalid data, and reports heartbeat, connection, demo proof,
+  balance and the applied version to the Live page. It keeps its own session file. The recorder still reads its
+  `config.yaml`. Phase B (one worker per account, sessions from the dashboard): design in
+  [epic8-phase-b-workers.md](epic8-phase-b-workers.md), not built.
 
 ## Epic 9: Migration and hosting
 - 9.1 Move the current demo account, channels and settings into the dashboard.

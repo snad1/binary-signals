@@ -160,6 +160,9 @@ class FakeSource:
     def allowed(self, sig):
         return sig.chat_id in self.chats
 
+    def set_channels(self, channels):
+        self.chats = set(channels)
+
     def max_id(self):
         return max((r.id for r in self.rows), default=0)
 

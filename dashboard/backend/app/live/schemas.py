@@ -110,6 +110,32 @@ class ControlState(BaseModel):
     halt_clear_requested_at: datetime | None
 
 
+class BotLink(BaseModel):
+    """The newest status report of the bot running this account (Epic 8), and whether it runs the newest config."""
+    received_at: datetime
+    heartbeat_age_s: float
+    heartbeat_stale: bool
+    connected: bool
+    demo_verified: bool
+    balance: float | None
+    state: str
+    source: str
+    halted: bool
+    halt_reason: str | None
+    applied_version: str | None
+    latest_version: str
+    in_sync: bool
+    mismatch_since: datetime | None
+    version_warning: bool
+    applied_money_version: int | None
+    latest_money_version: int
+    applied_control_version: int | None
+    running: int | None
+    scheduled: int | None
+    note: str | None
+    bot_version: str | None
+
+
 class AccountControl(BaseModel):
     account_id: int
     label: str
@@ -123,6 +149,7 @@ class AccountControl(BaseModel):
     updated_at: datetime | None
     updated_by: str | None
     applied_at: datetime | None
+    bot: BotLink | None = None
 
 
 class ControlIn(BaseModel):

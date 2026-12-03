@@ -1,11 +1,13 @@
 # binary-signals dashboard
 
 Web dashboard for the Pocket Option DEMO bot and the signal recorder. Epics 1 (foundations), 2 (users, login,
-2FA), 3 (Pocket Option accounts), 4 (channels), 5 (money settings) and 6 (live view) of
+2FA), 3 (Pocket Option accounts), 4 (channels), 5 (money settings), 6 (live view) and 8 phase A (the demo bot reads
+its settings and controls from here) of
 [docs/dashboard-backlog.md](../docs/dashboard-backlog.md): read-only reports, a health page, invite-only accounts with
 required TOTP 2FA, per-user Pocket Option accounts with encrypted sessions, the channel list with onboarding and
 per-account trading switches, versioned money and Martingale settings per account with a live stake preview, a live
-view of the bot with recorded pause/resume/stop/clear-HALT requests, and the Postgres schema the later epics build on.
+view of the bot with pause/resume/stop/clear-HALT controls, an internal bot API the demo bot pulls its config from
+and reports to, and the Postgres schema the later epics build on.
 
 ## Layout
 
@@ -61,6 +63,8 @@ package's empty `__init__.py`) so the channel onboarding preview parses samples 
   `GET /accounts` (every PO account with its desired control state), `POST /accounts/{id}/control`
   (`{"action": "pause" | "resume" | "stop_after_current" | "clear_halt"}`), `GET /accounts/{id}/history`. See
   "Live view" below.
+- Internal bot API (`/internal/bot/*`, its own app on a loopback-only port, never on the public site; bearer bot
+  token): `GET /accounts/{id}/config`, `POST /accounts/{id}/status`, plus `GET /internal/healthz`. See "Bot link" below.
 
 Errors from the auth layer are `{"detail": "<plain message>", "code": "<machine code>"}`; the frontend reacts to
 the code (`not_authenticated`, `session_expired`, `mfa_required`, `enrol_required`, `step_up_required`,
@@ -146,9 +150,9 @@ user, and can add one for another user.
 ## Channels (Epic 4)
 
 Page "Channels" (`/channels`). One global list of signal sources. Every signed-in user sees it and chooses, per PO
-account they own, which ready channels that account trades; only the owner adds and manages channels. Nothing here
-reaches the recorder or the bot yet: both keep reading their own files (`recorder/config.yaml`,
-`/opt/po-demo/config.json`) until Epic 8.
+account they own, which ready channels that account trades; only the owner adds and manages channels. The
+recorder keeps reading its own `recorder/config.yaml` (unchanged in Epic 8 phase A). The demo bot reads its traded
+channels from here only when it runs in dashboard mode (see "Bot link"); in file mode it keeps `/opt/po-demo/config.json`.
 
 - **Ids**: a channel is added by Telegram link (`t.me/name`, `t.me/c/<id>[/<msg>]`), `@username` or numeric id. The
   dashboard stores the Telethon peer (`-100<id>` for a channel, the plain id for a user or bot chat, `@name`) and the
@@ -194,8 +198,9 @@ reaches the recorder or the bot yet: both keep reading their own files (`recorde
 ## Money settings (Epic 5)
 
 Page "Money" (`/money`, also linked from each account card as "Money settings"). Per PO account: the stake, the
-Martingale depth, the payout rules and the caps. Nothing here reaches the bot yet: it keeps reading
-`/opt/po-demo/config.json` until Epic 8, which makes it read the latest version from here.
+Martingale depth, the payout rules and the caps. A bot in dashboard mode (Epic 8) runs the newest version for every
+ladder that starts after it; a bot in file mode keeps reading `/opt/po-demo/config.json`. The daily loss stop and
+daily profit target are stored but not enforced by the bot yet.
 
 - **Values** (defaults = today's live demo bot: po_demo defaults plus the live `config.json`):
 
@@ -275,14 +280,50 @@ owner until each account runs its own bot (Epic 8); other users see a note and t
   Base stake and Martingale depth are po_demo's defaults (1.00 and 7), which the live bot runs today. The last 20
   finished ladders follow with result, level, staked and P&L.
 - **Controls**: Pause new ladders, Stop after current ladders (also pauses new ones), Resume (undoes both), Clear HALT.
-  The bot cannot read the dashboard yet, so each is stored as the account's desired state (`bot_controls`, one
-  version per change, the newest is current) with history and an audit row; nothing is written to the bot's files and
-  there is no write mount. The page says so: "Takes effect when the bot reads the dashboard (Epic 8). Until then use
-  the server." Pause and stop need a normal session on a DEMO account; resume and clear HALT need step-up 2FA; on a
-  REAL account all of them need step-up. Repeating the current state writes nothing; every clear-HALT request is
-  recorded. `applied_at` stays empty until Epic 8's bot sets it.
+  Each is stored as the account's desired state (`bot_controls`, one version per change, the newest is current) with
+  history and an audit row; nothing is written to the bot's files and there is no write mount. A bot in dashboard
+  mode pulls the state within about 30 s and reports which version it applied (`applied_at`); in file mode nothing
+  reaches it, and the page says so. Pause and stop need a normal session on a DEMO account; resume and clear HALT need
+  step-up 2FA (the 2FA time is stored as `step_up_at`); on a REAL account all of them need step-up. Repeating the
+  current state writes nothing; every clear-HALT request is recorded. The history shows older unapplied requests as
+  "superseded".
 - **Audit**: `bot_control_pause`, `_resume`, `_stop_after_current`, `_clear_halt` with account, kind, the account's
   user, version, whether the HALT file was present, and the state before and after.
+
+## Bot link (Epic 8 phase A)
+
+The existing po-demo bot can take its channels, money settings and controls from the dashboard. It is opt-in per bot:
+`"settings_source": "dashboard"` in its `config.json` (default `"file"`: exactly the old behaviour, the dashboard is
+never contacted). The design for one worker per account (phase B) is in
+[docs/epic8-phase-b-workers.md](../docs/epic8-phase-b-workers.md).
+
+- **Transport**: a second app (`app/botapi/app.py`, compose service `bot-api`) with only `/internal/*` routes,
+  published on `127.0.0.1:9502`. The public app never mounts `/internal` (a test checks it answers 404), the frontend
+  proxy only forwards `/api/*`, and nginx only proxies to the frontend. The bot gets no database credentials.
+- **Bot token**: one per DEMO account, created or rotated with
+  `python -m app.cli bot-token --account-id N` (prints the token once on stdout, everything else on stderr;
+  `--revoke` deletes it). Only its SHA-256 is stored (`bot_tokens`); rotating makes the old one fail at once. Every
+  call sends `Authorization: Bearer <token>`; a token for another account answers 403 `wrong_account`. Audit:
+  `bot_token_created`, `_rotated`, `_revoked` (never the token).
+- **Config** (`GET /internal/bot/accounts/{id}/config`, every 30 s): the account (id, kind, enabled), the channels it
+  trades (`account_channel_map`, the same as the Channels export), the newest money settings (the same values as the
+  Money export, including base stake, expiry, Martingale levels and payout floor), the controls (pause, stop after
+  current, a clear-HALT request with whether it was 2FA-confirmed) and a `version`: a hash of all of it, also sent
+  as the ETag (`If-None-Match` answers 304). The bot checks the payload with `po_demo.dashboard.parse_config` (money
+  values through `po_demo.money_rules.validate`, the function the dashboard saves with) and refuses REAL accounts.
+- **Status** (`POST .../status`, every 30 s and on every change): heartbeat, connected, demo verified, balance,
+  applied config version, money and control versions, state (`running`, `paused`, `stopping`, `stopped`, `disabled`,
+  `halted`), where its settings come from (`dashboard`, `cache`, `file`), HALT reason, ladders running/scheduled, a
+  note. One row per account (`bot_status`); the control version it applied gets `applied_at`.
+- **Live page**: a "Bot link" panel per account: connected, demo verified, heartbeat age, state, settings source,
+  applied vs newest saved version (and money version), a warning when the bot has not reported for 2 minutes, and a
+  warning when it has run another version than the newest saved one for more than 2 minutes.
+- **What the bot does with it** (see `po_demo/README.md`): new settings apply to ladders that start after them,
+  never to a running one; pause = no new ladders, running ones finish; stop after current = pause, then once no
+  ladder runs it closes its Pocket Option socket and idles (the process stays up), resume reconnects; an account
+  switched off counts as paused; clear HALT removes the HALT file only when the file records its cause and the request
+  was 2FA-confirmed after that cause; the demo lock is never switched off. Dashboard down or invalid data: the last
+  good config from its cache, else `config.json`.
 
 ## Reading the bots' live SQLite safely
 
@@ -336,7 +377,8 @@ Backend:
 Frontend: `BACKEND_URL` (default `http://localhost:8000`), read at request time by the `/api/*` proxy route.
 
 Compose: `POSTGRES_PASSWORD` and `DASHBOARD_SECRET_KEY` (both required), `PO_DEMO_DATA_DIR`, `SIGNALS_DATA_DIR`
-(host paths, default the `/opt` data dirs).
+(host paths, default the `/opt` data dirs), `BOT_API_PORT` (loopback port of the internal bot API, default 9502;
+`compose.coolify.yml` has 9502 written out).
 
 ## Run locally
 
@@ -403,7 +445,10 @@ back (true for `recording`) and deletes channels without a numeric id. `0005` ad
 version of an account's money settings, cascade-deleted with the account); it changes no existing rows, and its
 downgrade drops the table with every saved version. `0006` adds `bot_controls` (one row per recorded pause, resume,
 stop or clear-HALT request of an account, cascade-deleted with the account); it changes no existing rows, and its
-downgrade drops the table with the whole control history. Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
+downgrade drops the table with the whole control history. `0007` adds `bot_tokens` (SHA-256 of each account's bot
+token), `bot_status` (the bot's newest report per account) and `bot_controls.step_up_at`; it changes no existing rows
+(old clear-HALT requests keep `step_up_at` empty, so the bot never acts on them), and its downgrade drops both tables
+(every bot token stops working) and the column. Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
 only. The `settings` key/value table from `0001` stays unused.
 
 ## Deploying with Coolify (binary.snadstudio.com)
@@ -419,8 +464,21 @@ only. The `settings` key/value table from `0001` stays unused.
 4. Deploy, then create the owner once, in the backend container (Coolify terminal, or
    `docker exec -it <backend container> python -m app.cli create-owner --email you@example.com`). The password is
    asked twice and not echoed. Sign in at `/login`, scan the QR code, save the recovery codes.
-5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0006`.
+5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0007`.
 6. Compare Overview > "All time" with the latest 07:00 report: the report is all-time, so the numbers should match
    (up to the ladders that finished between 07:00 and now).
 
 The named volume `bsdash-pg` holds the dashboard database; back it up before Epic 9 moves config into it.
+
+### Switching the demo bot to the dashboard (Epic 8 phase A)
+
+1. After the deploy, `curl -s http://127.0.0.1:9502/internal/healthz` on the server answers `{"status":"ok"}` and
+   `curl -s -o /dev/null -w '%{http_code}' https://binary.snadstudio.com/internal/healthz` answers 404.
+2. In the dashboard: switch the bot's PO account on, check its channels and money settings (import them first with
+   the CLIs above so they equal the live `config.json`).
+3. The owner creates the token on the server and writes it straight into the bot's secrets, never on screen:
+   `( umask 077; docker exec $(docker ps -q -f name=backend-<app>) python -m app.cli bot-token --account-id N > /opt/po-demo/secrets/dashboard_token ) && chown po-demo: /opt/po-demo/secrets/dashboard_token && chmod 400 /opt/po-demo/secrets/dashboard_token`.
+4. Add `"settings_source": "dashboard", "dashboard_account_id": N` to `/opt/po-demo/config.json` (backup first),
+   run `sudo -u po-demo /opt/po-demo/venv/bin/python -m po_demo.bot check` (it prints the pulled config, no secret),
+   and restart po-demo only when no ladder is running. Switching back: set `"settings_source": "file"` (or remove the
+   key) and restart the same way.

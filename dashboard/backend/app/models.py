@@ -244,7 +244,8 @@ class BotControl(Base):
     """One saved version of a PO account's desired bot control state (Epic 6): may the bot start new ladders,
     should it stop once the running ones finish, and the last request to clear a HALT. Rows are never updated by
     the dashboard: the highest `version` is the current state, older rows are the history. No row means
-    "running normally". The bot does not read this yet; Epic 8 makes it read the newest row and set `applied_at`."""
+    "running normally". The bot (Epic 8, dashboard mode) reads the newest row and the backend sets `applied_at`
+    when the bot reports it applied that version."""
 
     __tablename__ = "bot_controls"
     __table_args__ = (
@@ -263,6 +264,49 @@ class BotControl(Base):
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
     created_at: Mapped[datetime] = _now()
     applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # when this request was confirmed with 2FA (step-up); the bot only clears a HALT for a confirmed request
+    step_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BotToken(Base):
+    """The token the demo bot of one PO account uses on the internal bot API (Epic 8). Only its SHA-256 is stored;
+    the CLI prints the token once. One per account: a new one replaces the old (rotation)."""
+
+    __tablename__ = "bot_tokens"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("po_accounts.id", ondelete="CASCADE"), nullable=False,
+                                            unique=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    created_at: Mapped[datetime] = _now()
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class BotStatus(Base):
+    """The newest status report of the bot running a PO account (Epic 8): one row per account, replaced on every
+    report. `received_at` is the dashboard's clock; `mismatch_since` is when the bot's applied config first differed
+    from the newest saved one."""
+
+    __tablename__ = "bot_status"
+
+    account_id: Mapped[int] = mapped_column(ForeignKey("po_accounts.id", ondelete="CASCADE"), primary_key=True)
+    received_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    heartbeat_utc: Mapped[float | None] = mapped_column(Double)
+    connected: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    demo_verified: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    balance: Mapped[float | None] = mapped_column(Double)
+    state: Mapped[str] = mapped_column(String(16), nullable=False)
+    source: Mapped[str] = mapped_column(String(16), nullable=False)
+    halted: Mapped[bool] = mapped_column(Boolean, nullable=False)
+    halt_reason: Mapped[str | None] = mapped_column(String(300))
+    applied_version: Mapped[str | None] = mapped_column(String(64))
+    applied_money_version: Mapped[int | None] = mapped_column(Integer)
+    applied_control_version: Mapped[int | None] = mapped_column(Integer)
+    running: Mapped[int | None] = mapped_column(Integer)
+    scheduled: Mapped[int | None] = mapped_column(Integer)
+    note: Mapped[str | None] = mapped_column(String(300))
+    bot_version: Mapped[str | None] = mapped_column(String(32))
+    mismatch_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AuditLog(Base):

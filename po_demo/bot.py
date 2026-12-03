@@ -6,19 +6,24 @@ after its own entry time is skipped as late. Each later level goes in as soon as
 
     python -m po_demo.bot run      # the service
     python -m po_demo.bot check    # offline preflight: HALT file, demo endpoint, secret frame
+
+Dashboard mode (config.json `"settings_source": "dashboard"`, Epic 8): channels, money settings and controls come
+from the dashboard (see dashboard.py); a change applies to ladders that start after it, never to a running one.
 """
 import argparse
 import asyncio
 import json
 import logging
+import os
 import sqlite3
 import sys
 import time
 import uuid
 
-from . import mapping, mg, protocol
+from . import __version__, mapping, mg, protocol
 from .client import AuthRefused, NotReady, OrderRejected, POClient
-from .config import AUTH_EXIT, HALT_EXIT, Settings
+from .config import AUTH_EXIT, HALT_EXIT, SETTINGS_SOURCES, Settings
+from .dashboard import Controls, Sync, halt_cause, may_clear_halt
 from .guard import DemoGuard, GuardError, check_url, parse_auth_frame
 from .signals import SignalSource
 from .store import Store
@@ -51,9 +56,13 @@ def _num(v):
 
 
 class Bot:
-    """Owns signal polling, ladder tasks, the exposure cap and restart reconciliation."""
+    """Owns signal polling, ladder tasks, the exposure cap and restart reconciliation.
 
-    def __init__(self, settings, client, store, source, clock=None):
+    `cfg` is replaced (never mutated) when dashboard mode takes a new config, and each ladder binds the object in
+    force when it starts, so running ladders keep their settings. In file mode `sync` is None and nothing changes.
+    """
+
+    def __init__(self, settings, client, store, source, clock=None, sync=None):
         self.cfg = settings
         self.c = client
         self.s = store
@@ -64,6 +73,108 @@ class Bot:
         self.labels = dict(settings.channels)
         self.halted = None
         self._logged_deal_keys = False
+        self.sync = sync
+        self.controls = Controls()
+        self.enabled = True
+        self.applied_version = None
+        self.applied_money_version = None
+        self.stopped = False
+        self.client_task = None
+        self.halt_note = None
+
+    # ---------- dashboard mode ----------
+    def apply_remote(self, settings, controls, version=None, enabled=True, money_version=None):
+        """Take new settings and controls for ladders that start from now on."""
+        self.cfg = settings
+        self.labels.update(settings.channels)
+        self.src.set_channels(settings.channels)
+        self.controls = controls
+        self.enabled = enabled
+        self.applied_version = version
+        self.applied_money_version = money_version
+
+    def apply_sync(self):
+        rc = self.sync.current
+        self.apply_remote(self.sync.settings(), self.sync.controls(), rc.version if rc else None,
+                          self.sync.enabled(), rc.money_version if rc else None)
+
+    def paused_reason(self):
+        """Why no new ladder may start now, or None. Always None in file mode."""
+        if not self.enabled:
+            return "account switched off in the dashboard"
+        if self.controls.stop_after_current:
+            return "stop after current ladders"
+        if self.controls.new_ladders_paused:
+            return "new ladders paused"
+        return None
+
+    def state(self):
+        if self.halted or self.c.halted:
+            return "halted"
+        if self.stopped:
+            return "stopped"
+        if self.controls.stop_after_current:
+            return "stopping"
+        if not self.enabled:
+            return "disabled"
+        if self.controls.new_ladders_paused:
+            return "paused"
+        return "running"
+
+    def status_body(self):
+        """The status report the dashboard's Live page shows. No secret, no session data."""
+        sync = self.sync
+        return {
+            "heartbeat_utc": time.time(), "connected": bool(self.c.connected), "demo_verified": bool(self.c.demo_ok),
+            "balance": self.c.balance, "applied_version": self.applied_version,
+            "applied_money_version": self.applied_money_version,
+            "applied_control_version": self.controls.version if self.applied_version else None,
+            "state": self.state(), "source": sync.source if sync else "file", "halted": self.state() == "halted",
+            "halt_reason": None, "running": len(self.s.ladders("running")),
+            "scheduled": len(self.s.ladders("scheduled")),
+            "note": (sync.last_error if sync else None) or self.halt_note, "bot_version": __version__,
+        }
+
+    def _status_key(self):
+        b = self.status_body()
+        return tuple(b[k] for k in ("connected", "demo_verified", "applied_version", "state", "source", "running",
+                                    "scheduled", "note"))
+
+    async def sync_loop(self):
+        """Pull the config every dashboard_poll_s, push status every dashboard_status_s and whenever it changes."""
+        base = self.sync.base
+        last_fetch = last_push = -1e18
+        last_key = None
+        while True:
+            now = time.monotonic()
+            try:
+                if now - last_fetch >= base.dashboard_poll_s:
+                    last_fetch = now
+                    if await asyncio.to_thread(self.sync.refresh):
+                        self.apply_sync()
+                key = self._status_key()
+                if key != last_key or now - last_push >= base.dashboard_status_s:
+                    last_push, last_key = now, key
+                    await asyncio.to_thread(self.sync.push, self.status_body())
+            except Exception:   # the sync loop must never take the trading loop down
+                log.exception("dashboard sync")
+            await asyncio.sleep(1.0)
+
+    async def _stop_or_resume(self):
+        """Stop after current: once no ladder runs, close the Pocket Option socket and idle (the process stays up).
+        Resume (or pause only) reconnects."""
+        if self.controls.stop_after_current and not self.tasks and not self.stopped:
+            log.info("stop after current ladders: none running, closing the Pocket Option socket and idling")
+            if self.client_task is not None:
+                self.client_task.cancel()
+                await asyncio.gather(self.client_task, return_exceptions=True)
+                self.client_task = None
+            await self.c.drop()
+            self.stopped = True
+        elif self.stopped and not self.controls.stop_after_current:
+            log.info("stop lifted: reconnecting to the demo account")
+            self.client_task = asyncio.create_task(self.c.run())
+            self.stopped = False
 
     # ---------- helpers ----------
     def open_exposure(self):
@@ -118,6 +229,8 @@ class Bot:
                     status = "late"   # Snad: a call posted at or after its own entry time is not traded
                 elif lid is not None:
                     status = "shared"   # same trade from another channel: traded once, credited to both
+                elif self.paused_reason():
+                    status = "paused"   # dashboard mode only: no new ladders while paused or stopping
                 else:
                     lid = self.s.new_ladder(signal_id=sig.id, chat_id=sig.chat_id, channel=channel, asset=po,
                                             direction=sig.direction, channel_entry_utc=sig.entry_utc,
@@ -149,13 +262,19 @@ class Bot:
 
     # ---------- ladder ----------
     async def run_ladder(self, lid):
-        """Run one Martingale ladder to win, full loss, or abort."""
+        """Run one Martingale ladder to win, full loss, or abort. The settings in force when it starts are used
+        to the end, whatever the dashboard changes meanwhile."""
         cfg = self.cfg
         L = self.s.ladder(lid)
         asset, action = L["asset"], L["direction"].lower()
         level, attempt, lost_exact, pnl = 0, 0, 0.0, 0.0
         try:
             await self.clock.sleep_until(L["aligned_entry_utc"])
+            cfg = self.cfg
+            why = self.paused_reason()
+            if why:
+                self._end(lid, "paused", 0.0, note=f"not started: {why}")
+                return
             self.s.set_ladder(lid, status="running", started_utc=self.clock.now())
             while level <= cfg.max_level:
                 # Snad's rule: only the first order waits for a 5-minute mark; after a loss or tie the
@@ -220,7 +339,8 @@ class Bot:
                 if bal is None or bal < stake:
                     raise LadderAbort(f"demo balance {bal} cannot cover stake {stake:.2f}")
                 self.exposure[lid] = stake
-                result, opnl = await self._place_and_settle(lid, level, attempt, asset, action, stake, pct, bal)
+                result, opnl = await self._place_and_settle(lid, level, attempt, asset, action, stake, pct, bal,
+                                                            cfg)
                 pnl += opnl
                 if result == "win":
                     self._end(lid, "won", pnl, final_level=level)
@@ -247,8 +367,8 @@ class Bot:
         finally:
             self.exposure.pop(lid, None)
 
-    async def _place_and_settle(self, lid, level, attempt, asset, action, stake, pct, bal):
-        cfg = self.cfg
+    async def _place_and_settle(self, lid, level, attempt, asset, action, stake, pct, bal, cfg=None):
+        cfg = cfg or self.cfg
         rid = str(uuid.uuid4())
         now = self.clock.now()
         try:
@@ -377,11 +497,12 @@ class Bot:
     # ---------- main loop ----------
     async def run(self):
         """Connect, reconcile, then poll the recorder until halted."""
-        client_task = asyncio.create_task(self.c.run())
+        self.client_task = asyncio.create_task(self.c.run())
+        sync_task = asyncio.create_task(self.sync_loop()) if self.sync is not None else None
         try:
             while not await self.c.wait_ready(self.cfg.ready_timeout_s):
-                if client_task.done():
-                    client_task.result()
+                if self.client_task.done():
+                    self.client_task.result()
             try:
                 self.labels.update(await asyncio.to_thread(self.src.labels))
             except sqlite3.Error as e:
@@ -392,15 +513,20 @@ class Bot:
                     raise self.c.halted
                 if self.halted:
                     raise self.halted
-                if client_task.done():
-                    client_task.result()
+                if self.client_task is not None and self.client_task.done():
+                    self.client_task.result()
+                if self.sync is not None:
+                    await self._stop_or_resume()
                 try:
                     await self.poll_once()
                 except sqlite3.Error as e:
                     log.warning("recorder db: %s", e)
                 await asyncio.sleep(self.cfg.poll_s)
         finally:
-            client_task.cancel()
+            if self.client_task is not None:
+                self.client_task.cancel()
+            if sync_task is not None:
+                sync_task.cancel()
             for t in list(self.tasks):
                 t.cancel()
 
@@ -421,10 +547,91 @@ def preflight(settings):
 
 
 async def amain(settings):
+    if settings.settings_source == "dashboard":
+        return await amain_dashboard(settings)
     guard, frame = preflight(settings)
     client = POClient(frame, guard, settings.urls, ready_timeout=settings.ready_timeout_s)
     bot = Bot(settings, client, Store(settings.db_path), SignalSource(settings.signals_db, settings.channels))
     return await bot.run()
+
+
+def _halt_status(settings, sync, store, note):
+    cause = halt_cause(settings.halt_path)
+    rc = sync.current
+    return {
+        "heartbeat_utc": time.time(), "connected": False, "demo_verified": False, "balance": None,
+        "applied_version": rc.version if rc else None, "applied_money_version": rc.money_version if rc else None,
+        "applied_control_version": rc.controls.version if rc else None, "state": "halted", "source": sync.source,
+        "halted": True, "halt_reason": cause[1][:300] if cause else "HALT file without a recorded cause",
+        "running": len(store.ladders("running")), "scheduled": len(store.ladders("scheduled")), "note": note,
+        "bot_version": __version__,
+    }
+
+
+async def wait_halt_cleared(settings, sync, store):
+    """Dashboard mode with a HALT file: no socket, no orders, the process stays up. Polls the dashboard and removes
+    the file only when may_clear_halt allows it (cause recorded, 2FA-confirmed request made after it). Returns once
+    the file is gone, whoever removed it."""
+    log.error("HALT file present: no Pocket Option connection until it is cleared (dashboard or by hand)")
+    last = None
+    while os.path.exists(settings.halt_path):
+        await asyncio.to_thread(sync.refresh)
+        ok, why = may_clear_halt(settings.halt_path, sync.controls())
+        if ok:
+            log.warning("dashboard: %s; request confirmed with 2FA", why)
+            os.unlink(settings.halt_path)
+            note = "HALT cleared from the dashboard"
+        else:
+            note = f"HALT kept: {why}"
+        if note != last:
+            log.info(note)
+            last = note
+        await asyncio.to_thread(sync.push, _halt_status(settings, sync, store, note))
+        if ok:
+            return
+        await asyncio.sleep(settings.dashboard_poll_s)
+
+
+async def amain_dashboard(settings, connect=None, source=None, sync=None):
+    """Dashboard mode supervisor: settings from the dashboard (else the cache, else config.json), a HALT waits for
+    a confirmed clear request instead of ending the process, then the demo preflight and connection run again."""
+    sync = sync or Sync.from_settings(settings)
+    await asyncio.to_thread(sync.load_cache)
+    await asyncio.to_thread(sync.refresh)
+    store = Store(settings.db_path)
+    src = source or SignalSource(settings.signals_db, settings.channels)
+    while True:
+        if os.path.exists(settings.halt_path):
+            await wait_halt_cleared(settings, sync, store)
+        try:
+            guard, frame = preflight(settings)
+        except GuardError:
+            if os.path.exists(settings.halt_path):
+                continue
+            raise
+        client = POClient(frame, guard, settings.urls, connect=connect, ready_timeout=settings.ready_timeout_s)
+        bot = Bot(sync.settings(), client, store, src, sync=sync)
+        bot.apply_sync()
+        try:
+            return await bot.run()
+        except GuardError as e:
+            if not os.path.exists(settings.halt_path):
+                raise
+            log.error("stopped by the demo guard: %s", e)
+            await client.drop()
+
+
+def check_dashboard(settings):
+    """`check` in dashboard mode: one config pull, printed without secrets. True when a valid config came back."""
+    sync = Sync.from_settings(settings)
+    sync.refresh()
+    rc = sync.current
+    if rc is None:
+        print(f"dashboard: {sync.last_error or 'no config'}; the bot would use the cache or config.json")
+        return False
+    print(f"dashboard ok: config {rc.version}, account {rc.account_id} ({'on' if rc.enabled else 'OFF'}), "
+          f"{len(rc.channels)} channels, money v{rc.money_version}, controls v{rc.controls.version}")
+    return True
 
 
 def main(argv=None):
@@ -433,10 +640,15 @@ def main(argv=None):
     a = ap.parse_args(argv)
     logging.basicConfig(stream=sys.stdout, level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     settings = Settings.from_env()
+    if settings.settings_source not in SETTINGS_SOURCES:
+        log.error("settings_source %r is not one of %s", settings.settings_source, ", ".join(SETTINGS_SOURCES))
+        return 2
     try:
         if a.cmd == "check":
             preflight(settings)
             print("preflight ok: no HALT file, demo endpoints, demo secret frame")
+            if settings.settings_source == "dashboard":
+                return 0 if check_dashboard(settings) else 1
             return 0
         return asyncio.run(amain(settings)) or 0
     except GuardError as e:
