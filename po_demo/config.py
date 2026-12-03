@@ -1,4 +1,5 @@
 """Constants and runtime settings. The demo hosts are hard-coded on purpose: no setting can point the bot at a real host."""
+import dataclasses
 import json
 import os
 from dataclasses import dataclass, field
@@ -25,6 +26,14 @@ DEFAULT_CHANNELS = {
 
 HALT_EXIT = 3   # demo guard tripped or secret refused: needs Snad, systemd must not restart
 AUTH_EXIT = 4   # server refused the session: the secret frame must be refreshed by hand
+
+SETTINGS_SOURCES = ("file", "dashboard")
+# The dashboard's internal bot API is published on loopback only (compose: 127.0.0.1:9502).
+DEFAULT_DASHBOARD_URL = "http://127.0.0.1:9502"
+# Money keys the dashboard sets in dashboard mode. In file mode config.json never sets the first four: they keep
+# their defaults below, which are the values the bot has always run with.
+DASHBOARD_MONEY_KEYS = ("base_stake", "expiry_s", "max_level", "min_payout_pct", "min_entry_payout_pct",
+                        "hold_below_pct", "hold_max_s", "max_ladder_cost", "exposure_cap")
 
 
 def bare_id(chat_id):
@@ -75,6 +84,14 @@ class Settings:
     exptime_retries: int = 3       # resend after an IncorrectExpTime rejection (nothing was opened)
     exptime_retry_s: float = 3.0
     urls: tuple = DEMO_URLS
+    # Epic 8: "file" (default) = everything from config.json exactly as before; "dashboard" = channels, money
+    # settings and controls pulled from the dashboard's internal bot API, with config.json as the fallback.
+    settings_source: str = "file"
+    dashboard_url: str = DEFAULT_DASHBOARD_URL
+    dashboard_account_id: int = 0
+    dashboard_poll_s: float = 30.0
+    dashboard_status_s: float = 30.0
+    dashboard_timeout_s: float = 10.0
 
     @property
     def data_dir(self):
@@ -83,6 +100,14 @@ class Settings:
     @property
     def secret_path(self):
         return os.path.join(self.root, "secrets", "ssid")
+
+    @property
+    def dashboard_token_path(self):
+        return os.path.join(self.root, "secrets", "dashboard_token")
+
+    @property
+    def dashboard_cache_path(self):
+        return os.path.join(self.data_dir, "dashboard_config.json")
 
     @property
     def db_path(self):
@@ -94,7 +119,9 @@ class Settings:
 
     def apply(self, cfg):
         """Apply a config dict (keys: channels, exposure_cap, min_entry_payout_pct, max_ladder_cost,
-        min_running_payout_pct, signals_db).
+        min_running_payout_pct, hold_below_pct, hold_max_s, signals_db, and the Epic 8 keys settings_source,
+        dashboard_url, dashboard_account_id). Base stake, expiry, Martingale depth and the payout floor are not read
+        from config.json (their defaults are what the bot has always used); only dashboard mode sets them.
         Demo hosts are not configurable."""
         if cfg.get("channels"):
             self.channels = normalize_channels(cfg["channels"])
@@ -104,7 +131,21 @@ class Settings:
                 setattr(self, key, float(cfg[key]))
         if cfg.get("signals_db"):
             self.signals_db = str(cfg["signals_db"])
+        if cfg.get("settings_source"):
+            self.settings_source = str(cfg["settings_source"]).strip().lower()
+        if cfg.get("dashboard_url"):
+            self.dashboard_url = str(cfg["dashboard_url"]).strip()
+        if cfg.get("dashboard_account_id") is not None:
+            self.dashboard_account_id = int(cfg["dashboard_account_id"])
         return self
+
+    def with_dashboard(self, channels, money):
+        """A NEW Settings with the dashboard's channels and money keys (po_demo.money_rules.to_po_config units)
+        over this one. The original is left untouched, so a ladder holding it keeps its settings."""
+        out = dataclasses.replace(self, channels=dict(channels))
+        for key in DASHBOARD_MONEY_KEYS:
+            setattr(out, key, int(money[key]) if key in ("expiry_s", "max_level") else float(money[key]))
+        return out
 
     @classmethod
     def from_env(cls):

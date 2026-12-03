@@ -39,6 +39,37 @@ Demo only, enforced in code (see "Demo lock").
   L1 about 09:25:01, L2 about 09:30:02. `mg_entries` are stored, not used.
 One helper does this: `mg.next_boundary(t)`.
 
+## Settings from the dashboard (Epic 8 phase A)
+`config.json` key `settings_source`: `"file"` (default) or `"dashboard"`. In file mode nothing changes: the bot reads
+`config.json` exactly as before and never contacts the dashboard. Base stake ($1), expiry (300 s), Martingale depth
+(7) and the payout floor (60%) are `Settings` fields whose defaults are those values; `config.json` still cannot set
+them (a test checks the defaults and that a live-like `config.json` loads exactly as before).
+
+Dashboard mode (`"settings_source": "dashboard", "dashboard_account_id": N`, optional `"dashboard_url"`, default
+`http://127.0.0.1:9502`; plain http only to loopback):
+- The token is read from `secrets/dashboard_token` (written by Snad from the dashboard CLI, mode 400, never logged)
+  and sent only as a bearer header, without proxies or redirects.
+- Every 30 s the bot pulls its config (`dashboard.py`): the channels it trades, the money settings (base stake,
+  expiry, levels, floor, minimum entry payout, hold payout and time, caps) and the controls, with a version/ETag.
+  The payload is checked as a whole (`dashboard.parse_config`, money values with `money_rules.validate`, the same
+  rules the dashboard saves with); anything invalid or partial is refused and the last good config stays. A REAL
+  account is refused. Other keys (`signals_db`, `min_running_payout_pct`) still come from `config.json`.
+- The last good config is cached in `data/dashboard_config.json` (temp file, fsync, rename). Dashboard unreachable:
+  the cache; no cache: `config.json`, exactly as in file mode.
+- New settings apply to ladders that start after them: each ladder binds the settings in force when it reaches its
+  entry time and keeps them to the end (expiry, stakes, levels, hold rule). A scheduled ladder that reaches its entry while
+  paused ends as `paused` without an order; a signal that arrives while paused is recorded as `paused`.
+- Pause: no new ladders, running ones finish. Stop after current: pause, and once no ladder runs the bot closes its
+  Pocket Option socket and idles (the process stays up, signals are still read and recorded as `paused`); resume
+  reconnects (demo proof again). An account switched off in the dashboard counts as paused.
+- HALT: in dashboard mode a HALT does not end the process. The bot closes the socket and waits; it removes `data/HALT`
+  only when the file records its cause (`<epoch> <reason>` lines, as the guard writes them) AND the dashboard has a
+  clear request confirmed with 2FA that was made after that cause. Then the full preflight and the demo proof run
+  again. The demo lock is unchanged; a HALT file without a recorded cause is left for Snad.
+- Status to the dashboard every 30 s and on every change: heartbeat, connected, demo verified, balance, applied
+  config/money/control version, state, settings source, HALT reason, ladders running and scheduled, a note.
+- `python -m po_demo.bot check` in dashboard mode also pulls the config once and prints its version and counts.
+
 ## Demo lock (`guard.py`, no config switch)
 - Start is refused (exit 3) if `data/HALT` exists, the secret frame is not `42["auth",{...,"isDemo":1,...}]`
   with a session, or an endpoint is not `wss://` on `demo-api-eu.po.market` / `try-demo-eu.po.market`.
@@ -46,7 +77,7 @@ One helper does this: `mg.next_boundary(t)`.
   `isDemo: 1` arrived on that connection.
 - Any incoming payload with `isDemo` other than 1 (balance, order replies, deal lists, nested), or any
   balance event without `isDemo: 1`, writes `data/HALT`, stops the bot and it stays stopped
-  (systemd `RestartPreventExitStatus=3`) until Snad deletes the file by hand.
+  (systemd `RestartPreventExitStatus=3`) until Snad deletes the file by hand (dashboard mode: see above).
 - Send side: every outgoing `openOrder` frame is parsed and must carry `isDemo` exactly 1, checked right
   before `ws.send`; otherwise HALT.
 - TLS is verified (`websockets` defaults). The vendored ChipaDevTeam library disables verification, so
@@ -78,7 +109,9 @@ past ones become `missed_restart`.
 ## Files
 - `bot.py` service entry (`python -m po_demo.bot run`, `check` = offline preflight), `client.py` socket.io
   client, `guard.py` demo lock, `protocol.py` framing + message formats, `mg.py` ladder math, boundary rule,
-  Wilson CI, `mapping.py`, `signals.py` (recorder, read-only), `store.py` (own DB), `report.py`.
+  Wilson CI, `mapping.py`, `signals.py` (recorder, read-only), `store.py` (own DB), `report.py`,
+  `dashboard.py` (dashboard mode: pull, validate, cache, status, HALT clearing rules), `money_rules.py` (money
+  settings rules shared with the dashboard).
 - `data/po_demo.db`: `signals_seen`, `ladders` (signal, channel, asset, direction, channel vs aligned entry,
   status, final level, P&L), `orders` (level, attempt, stake, payout, open/close times, result, P&L, deal id).
 - `config.example.json` -> `/opt/po-demo/config.json` (optional): `channels`, `exposure_cap`, `min_entry_payout_pct`, `max_ladder_cost`, `signals_db`.

@@ -43,6 +43,30 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  # Epic 8: the internal bot API for the po-demo bot on the host. Same image, its own app (app.botapi), published on
+  # loopback only: the public site (nginx -> frontend -> /api) can never reach /internal. No DASHBOARD_SECRET_KEY:
+  # it decrypts nothing. No data mounts. Migrations stay with `backend` (it starts after it is healthy).
+  bot-api:
+    build:
+      context: .
+      dockerfile: dashboard/backend/Dockerfile
+    command: ["uvicorn", "--factory", "app.botapi.app:create_internal_app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      APP_ENV: production
+      DATABASE_URL: postgresql+psycopg://bsdash:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/bsdash
+    ports:
+      - "127.0.0.1:9502:8001"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/internal/healthz', timeout=4)"]
+      interval: 30s
+      timeout: 5s
+      start_period: 20s
+      retries: 3
+    depends_on:
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
+
   postgres:
     image: postgres:16-alpine
     environment:

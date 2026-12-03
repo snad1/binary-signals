@@ -1,7 +1,7 @@
 """Desired bot control state per PO account (Epic 6), stored as versioned rows in `bot_controls`.
 
-The bot cannot read the dashboard yet (Epic 8 wires it), so these are requests the dashboard records, shows and
-audits; nothing reaches the bot or its files. Rules: pausing or stopping after the current ladders lowers risk and
+The bot reads the newest row when it runs in dashboard mode (Epic 8) and reports which version it applied; in file
+mode nothing reaches it. Rules: pausing or stopping after the current ladders lowers risk and
 needs a normal session on a DEMO account; resuming and clearing a HALT need step-up 2FA; on a REAL account every
 action needs step-up 2FA.
 """
@@ -56,13 +56,15 @@ def is_noop(current: dict[str, Any], new: dict[str, Any], action: str) -> bool:
     return action != "clear_halt" and new == current
 
 
-def add_version(db: Session, account_id: int, action: str, new: dict[str, Any], user_id: int | None) -> BotControl:
-    """Appends the next version. Callers lock the account row first. Does not commit."""
+def add_version(db: Session, account_id: int, action: str, new: dict[str, Any], user_id: int | None,
+                step_up_at: Any = None) -> BotControl:
+    """Appends the next version. Callers lock the account row first. Does not commit. `step_up_at` is the 2FA time
+    of a request that needed step-up; the bot only clears a HALT for such a request."""
     last = db.scalar(select(func.max(BotControl.version)).where(BotControl.account_id == account_id)) or 0
     row = BotControl(account_id=account_id, version=last + 1, action=action, new_ladders=new["new_ladders"],
                      stop_after_current=new["stop_after_current"],
                      halt_clear_requested_at=new["halt_clear_requested_at"], created_by=user_id,
-                     created_at=clock.now())
+                     created_at=clock.now(), step_up_at=step_up_at)
     db.add(row)
     db.flush()
     return row

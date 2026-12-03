@@ -1,9 +1,10 @@
-"""/api/live: the demo bot's live view and the desired control state per PO account (Epic 6).
+"""/api/live: the demo bot's live view and the desired control state per PO account (Epic 6), plus the bot's own
+status reports (Epic 8).
 
 Owner only, like the other bot figures: the live bot's data belongs to the owner until each account runs its own
-bot (Epic 8). Bot data comes from a separate po_demo.db snapshot refreshed at most every LIVE_SNAPSHOT_MAX_AGE_S
-(10 s); the summary keeps its own 60 s copy. The newest signal time comes from the regular signals.db snapshot.
-Controls are recorded in Postgres only; nothing is written to the bot's files.
+bot (Epic 8 phase B). Bot data comes from a separate po_demo.db snapshot refreshed at most every
+LIVE_SNAPSHOT_MAX_AGE_S (10 s); the summary keeps its own 60 s copy. The newest signal time comes from the regular
+signals.db snapshot. Controls are recorded in Postgres only; a bot in dashboard mode pulls them (app/botapi).
 """
 import time
 
@@ -11,15 +12,21 @@ from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy import case, select
 from sqlalchemy.orm import Session, aliased
 
+from .. import clock
 from ..auth.core import AuthError, audit
 from ..auth.deps import DB, ClientInfo, OwnerAuth, check_recent_2fa, require_owner
-from ..models import BotControl, PoAccount, User
+from ..botapi.payload import build_config
+from ..models import BotControl, BotStatus, PoAccount, User
 from ..snapshot import Snapshot, SourceUnavailable
 from . import controls
 from . import status as st
-from .schemas import AccountControl, ControlIn, ControlState, ControlVersion, LiveOut
+from .schemas import AccountControl, BotLink, ControlIn, ControlState, ControlVersion, LiveOut
 
 router = APIRouter(prefix="/api/live", tags=["live"])
+# the bot reports every 30 s; two missed reports plus slack means it is not running or cannot reach the dashboard
+HEARTBEAT_STALE_S = 120.0
+# Snad: warn when the bot runs another config than the newest saved one for more than 2 minutes
+MISMATCH_WARN_S = 120.0
 
 
 @router.get("", response_model=LiveOut, dependencies=[Depends(require_owner)])
@@ -46,6 +53,28 @@ def _email(db: Session, user_id: int | None) -> str | None:
     return db.scalar(select(User.email).where(User.id == user_id)) if user_id is not None else None
 
 
+def _bot_link(db: Session, a: PoAccount) -> BotLink | None:
+    """The bot's last report with the newest config version. A version mismatch counts from when it was first
+    reported, or from the last report when the config changed after it; it warns after MISMATCH_WARN_S."""
+    row = db.get(BotStatus, a.id)
+    if row is None:
+        return None
+    now = clock.now()
+    latest = build_config(db, a)
+    in_sync = row.applied_version == latest["version"]
+    since = None if in_sync else (row.mismatch_since or row.received_at)
+    age = max(0.0, (now - row.received_at).total_seconds())
+    return BotLink(
+        received_at=row.received_at, heartbeat_age_s=age, heartbeat_stale=age > HEARTBEAT_STALE_S,
+        connected=row.connected, demo_verified=row.demo_verified, balance=row.balance, state=row.state,
+        source=row.source, halted=row.halted, halt_reason=row.halt_reason, applied_version=row.applied_version,
+        latest_version=latest["version"], in_sync=in_sync, mismatch_since=since,
+        version_warning=since is not None and (now - since).total_seconds() > MISMATCH_WARN_S,
+        applied_money_version=row.applied_money_version, latest_money_version=latest["money"]["version"],
+        applied_control_version=row.applied_control_version, running=row.running, scheduled=row.scheduled,
+        note=row.note, bot_version=row.bot_version)
+
+
 def _out(db: Session, a: PoAccount, email: str) -> AccountControl:
     row = controls.latest(db, a.id)
     ok = bool(a.last_test_ok)
@@ -54,7 +83,7 @@ def _out(db: Session, a: PoAccount, email: str) -> AccountControl:
         balance=a.last_test_balance if ok else None, balance_at=a.last_test_at if ok else None,
         version=row.version if row else 0, state=ControlState(**controls.state(row)),
         updated_at=row.created_at if row else None, updated_by=_email(db, row.created_by) if row else None,
-        applied_at=row.applied_at if row else None)
+        applied_at=row.applied_at if row else None, bot=_bot_link(db, a))
 
 
 def _load(db: Session, account_id: int, lock: bool = False) -> tuple[PoAccount, str]:
@@ -85,14 +114,16 @@ def set_control(account_id: int, body: ControlIn, request: Request, auth: OwnerA
     Step-up 2FA for resume and clear-HALT, and for every action on a REAL account. Repeating the current state
     writes nothing."""
     a, email = _load(db, account_id, lock=True)
+    step_up_at = None
     if controls.needs_step_up(body.action, a.kind):
         check_recent_2fa(auth)
+        step_up_at = auth.session.last_2fa_at
     last = controls.latest(db, a.id)
     old = controls.state(last)
     new = controls.apply(old, body.action)
     if controls.is_noop(old, new, body.action):
         return _out(db, a, email)
-    row = controls.add_version(db, a.id, body.action, new, auth.user.id)
+    row = controls.add_version(db, a.id, body.action, new, auth.user.id, step_up_at)
     halt_present = st.halted(request.app.state.settings.po_demo_db)
     audit(db, f"bot_control_{body.action}", client, auth.user.id, account=a.id, kind=a.kind, account_user=a.user_id,
           version=row.version, halt_file_present=halt_present,

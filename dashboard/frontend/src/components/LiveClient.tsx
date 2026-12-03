@@ -3,9 +3,9 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { ApiError, apiFetch, getJson, type AccountControl, type ControlAction, type ControlVersion, type Live, type LiveLadder } from "@/lib/api";
+import { ApiError, apiFetch, getJson, type AccountControl, type BotLink, type ControlAction, type ControlVersion, type Live, type LiveLadder } from "@/lib/api";
 import { errorText } from "@/lib/auth";
-import { dateTime, level, money, signedMoney, tone, when } from "@/lib/format";
+import { ago, dateTime, level, money, signedMoney, tone, when } from "@/lib/format";
 
 import { useMe } from "./AuthGate";
 import { ConfirmDialog } from "./controls";
@@ -13,7 +13,13 @@ import { Alert, Button, Panel, StatCard, Tag } from "./ui";
 
 /** How often the page asks for new data; the backend copies the bot database at most every 10 s too. */
 export const POLL_MS = 10_000;
-export const EPIC8_NOTE = "Takes effect when the bot reads the dashboard (Epic 8). Until then use the server.";
+export const EPIC8_NOTE = "A bot in dashboard mode applies this within about 30 s; a bot in file mode does not read the dashboard (use the server).";
+
+const SOURCE_LABEL: Record<BotLink["source"], string> = {
+  dashboard: "settings from the dashboard",
+  cache: "dashboard unreachable: last good settings from its cache",
+  file: "running on config.json",
+};
 
 const ACTION_LABEL: Record<ControlAction, string> = {
   pause: "Pause new ladders",
@@ -161,6 +167,71 @@ function StatusCards({ data, account, now }: { data: Live; account: AccountContr
   );
 }
 
+/** Short form of a config version for people: the first 8 characters of its hash. */
+export function shortVersion(v: string | null): string {
+  return v ? v.slice(0, 8) : "none";
+}
+
+/** The bot's own reports for the picked account (Epic 8): connection, demo proof, heartbeat, and whether it runs
+ *  the newest saved settings. Warns when it has run another version for more than 2 minutes. */
+export function BotLinkPanel({ bot, nowMs }: { bot: BotLink | null; nowMs: number }) {
+  if (!bot)
+    return (
+      <Panel title="Bot link">
+        <p className="text-p1 text-muted">No report from a bot for this account yet. The bot reports here only when it runs in dashboard mode.</p>
+      </Panel>
+    );
+  return (
+    <Panel title="Bot link">
+      <div className="flex flex-col gap-3" data-testid="bot-link">
+        <div className="flex flex-wrap items-center gap-2">
+          <Tag tone={bot.connected ? "success" : "danger"}>{bot.connected ? "connected" : "not connected"}</Tag>
+          <Tag tone={bot.demo_verified ? "success" : "warning"}>{bot.demo_verified ? "demo verified" : "demo not verified"}</Tag>
+          <Tag tone={bot.state === "running" ? "success" : bot.state === "halted" ? "danger" : "warning"}>{bot.state}</Tag>
+          <Tag tone={bot.source === "dashboard" ? "primary" : "warning"}>{SOURCE_LABEL[bot.source]}</Tag>
+        </div>
+        <dl className="grid grid-cols-1 gap-x-6 gap-y-1 text-p1 sm:grid-cols-2">
+          <div>
+            <dt className="inline text-muted">Heartbeat: </dt>
+            <dd className="inline" data-testid="heartbeat">{ago(bot.received_at, nowMs)}</dd>
+          </div>
+          <div>
+            <dt className="inline text-muted">Balance: </dt>
+            <dd className="inline">{money(bot.balance)}</dd>
+          </div>
+          <div>
+            <dt className="inline text-muted">Settings applied: </dt>
+            <dd className="inline" data-testid="applied-version">
+              {shortVersion(bot.applied_version)} (money v{bot.applied_money_version ?? "-"})
+            </dd>
+          </div>
+          <div>
+            <dt className="inline text-muted">Newest saved: </dt>
+            <dd className="inline" data-testid="latest-version">
+              {shortVersion(bot.latest_version)} (money v{bot.latest_money_version}) {bot.in_sync ? <Tag tone="success">same</Tag> : <Tag tone="warning">differs</Tag>}
+            </dd>
+          </div>
+          <div>
+            <dt className="inline text-muted">Ladders: </dt>
+            <dd className="inline">
+              {bot.running ?? "-"} running, {bot.scheduled ?? "-"} scheduled
+            </dd>
+          </div>
+        </dl>
+        {bot.heartbeat_stale ? <Alert tone="warning">No report from the bot since {when(bot.received_at)}: it is not running or cannot reach the dashboard.</Alert> : null}
+        {bot.version_warning ? (
+          <Alert tone="warning">
+            The bot has run settings {shortVersion(bot.applied_version)} instead of the newest saved {shortVersion(bot.latest_version)} for more than 2 minutes
+            {bot.mismatch_since ? ` (since ${when(bot.mismatch_since)})` : ""}. Running ladders keep their settings; check the bot if this lasts.
+          </Alert>
+        ) : null}
+        {bot.halted ? <Alert>HALTED: {bot.halt_reason ?? "no reason recorded"}</Alert> : null}
+        {bot.note ? <p className="text-p2 text-muted">Bot says: {bot.note}</p> : null}
+      </div>
+    </Panel>
+  );
+}
+
 function History({ accountId }: { accountId: number }) {
   const hist = useQuery({
     queryKey: ["live-history", accountId],
@@ -169,12 +240,13 @@ function History({ accountId }: { accountId: number }) {
   if (hist.isError) return <Alert>Could not load the history.</Alert>;
   if (!hist.data) return <p className="text-p1 text-muted">Loading the history</p>;
   if (hist.data.length === 0) return <p className="text-p1 text-muted">No control requests yet.</p>;
+  const newestApplied = Math.max(0, ...hist.data.filter((h) => h.applied_at).map((h) => h.version));
   return (
     <ol className="flex flex-col gap-1.5" aria-label="Control history">
       {hist.data.map((h) => (
         <li key={h.version} className="text-p2 text-muted">
           <span className="font-semibold text-fg">{ACTION_LABEL[h.action]}</span>, {when(h.created_at)} by {h.created_by ?? "a deleted user"},{" "}
-          {h.applied_at ? `applied ${when(h.applied_at)}` : "not applied yet"}
+          {h.applied_at ? `applied ${when(h.applied_at)}` : h.version < newestApplied ? "superseded" : "not applied yet"}
         </li>
       ))}
     </ol>
@@ -323,8 +395,9 @@ function RecentTable({ data }: { data: Live }) {
   );
 }
 
-/** Live page (owner only until Epic 8): bot status, running and scheduled ladders with countdowns and the next
- *  level's cost, recent ladders, and the desired control state per PO account. Polls every 10 s. */
+/** Live page (owner only until Epic 8 phase B): bot status, running and scheduled ladders with countdowns and the
+ *  next level's cost, the bot's own reports, recent ladders, and the desired control state per PO account. Polls
+ *  every 10 s. */
 export function LiveClient() {
   const me = useMe();
   const isOwner = me.data?.role === "owner";
@@ -413,6 +486,7 @@ export function LiveClient() {
       ) : live.isPending ? (
         <p className="rounded-md border border-border-subtle bg-surface p-4 text-p1 text-muted">Loading the live data</p>
       ) : null}
+      {picked ? <BotLinkPanel bot={picked.bot} nowMs={now} /> : null}
       {picked ? (
         <Controls accounts={accs} picked={picked} setPicked={setPickedId} halted={Boolean(data?.status.halted)} />
       ) : accounts.data ? (

@@ -2,9 +2,9 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
-import type { AccountControl, Live, Me } from "@/lib/api";
+import type { AccountControl, BotLink, Live, Me } from "@/lib/api";
 
-import { EPIC8_NOTE, LiveClient, POLL_MS, clockTime, countdown } from "./LiveClient";
+import { EPIC8_NOTE, LiveClient, POLL_MS, clockTime, countdown, shortVersion } from "./LiveClient";
 import { StepUpProvider } from "./StepUpDialog";
 
 const me = (role: "owner" | "user"): Me => ({ id: 1, email: "owner@x.io", role, stage: "full", last_2fa_at: null, recovery_codes_left: 10 });
@@ -115,6 +115,35 @@ function control(over: Partial<AccountControl> = {}): AccountControl {
     updated_at: null,
     updated_by: null,
     applied_at: null,
+    bot: null,
+    ...over,
+  };
+}
+
+function botLink(over: Partial<BotLink> = {}): BotLink {
+  return {
+    received_at: new Date(Date.now() - 5_000).toISOString(),
+    heartbeat_age_s: 5,
+    heartbeat_stale: false,
+    connected: true,
+    demo_verified: true,
+    balance: 9876.5,
+    state: "running",
+    source: "dashboard",
+    halted: false,
+    halt_reason: null,
+    applied_version: "0123456789abcdef",
+    latest_version: "0123456789abcdef",
+    in_sync: true,
+    mismatch_since: null,
+    version_warning: false,
+    applied_money_version: 3,
+    latest_money_version: 3,
+    applied_control_version: 2,
+    running: 1,
+    scheduled: 0,
+    note: null,
+    bot_version: "0.1.0",
     ...over,
   };
 }
@@ -123,11 +152,11 @@ function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-type Opts = { role?: "owner" | "user"; status?: Partial<Live["status"]>; stepUp?: boolean };
+type Opts = { role?: "owner" | "user"; status?: Partial<Live["status"]>; stepUp?: boolean; bot?: BotLink | null };
 
-function setup({ role = "owner", status = {}, stepUp = false }: Opts = {}) {
+function setup({ role = "owner", status = {}, stepUp = false, bot = null }: Opts = {}) {
   const calls: { method: string; url: string; body: unknown }[] = [];
-  let state = control();
+  let state = control({ bot });
   let steppedUp = false;
   vi.stubGlobal(
     "fetch",
@@ -250,5 +279,60 @@ describe("LiveClient", () => {
     fireEvent.click(screen.getByText("Confirm"));
     await screen.findByText(`Clear HALT: recorded. ${EPIC8_NOTE}`);
     expect(posts().map((p) => p.url)).toEqual(["/api/live/accounts/7/control", "/api/auth/step-up", "/api/live/accounts/7/control"]);
+  });
+
+  it("says when no bot has reported for the account yet", async () => {
+    setup();
+    expect(await screen.findByText(/No report from a bot for this account yet/)).toBeTruthy();
+    expect(screen.queryByTestId("bot-link")).toBeNull();
+  });
+
+  it("shows the bot link: connected, demo verified, heartbeat, applied vs newest settings", async () => {
+    setup({ bot: botLink() });
+    const panel = await screen.findByTestId("bot-link");
+    for (const text of ["connected", "demo verified", "running", "settings from the dashboard", "same"]) {
+      expect(within(panel).getByText(text)).toBeTruthy();
+    }
+    expect(within(panel).getByTestId("heartbeat").textContent).toBe("just now");
+    expect(within(panel).getByTestId("applied-version").textContent).toBe("01234567 (money v3)");
+    expect(within(panel).getByText("$9,876.50")).toBeTruthy();
+    expect(within(panel).queryByText(/for more than 2 minutes/)).toBeNull();
+    expect(within(panel).queryByText(/No report from the bot since/)).toBeNull();
+  });
+
+  it("warns when the bot runs older settings for more than 2 minutes, is silent, on its cache or halted", async () => {
+    setup({
+      bot: botLink({
+        connected: false,
+        demo_verified: false,
+        state: "halted",
+        source: "cache",
+        halted: true,
+        halt_reason: "balance event without isDemo 1",
+        applied_version: "aaaaaaaa11111111",
+        in_sync: false,
+        version_warning: true,
+        mismatch_since: new Date(Date.now() - 180_000).toISOString(),
+        latest_money_version: 4,
+        heartbeat_stale: true,
+        received_at: new Date(Date.now() - 300_000).toISOString(),
+        note: "HALT kept: clear request was not confirmed with 2FA",
+      }),
+    });
+    const panel = await screen.findByTestId("bot-link");
+    expect(within(panel).getByText("not connected")).toBeTruthy();
+    expect(within(panel).getByText("demo not verified")).toBeTruthy();
+    expect(within(panel).getByText("differs")).toBeTruthy();
+    expect(within(panel).getByText(/dashboard unreachable: last good settings from its cache/)).toBeTruthy();
+    expect(within(panel).getByText(/has run settings aaaaaaaa instead of the newest saved 01234567 for more than 2 minutes/)).toBeTruthy();
+    expect(within(panel).getByText(/No report from the bot since/)).toBeTruthy();
+    expect(within(panel).getByText("HALTED: balance event without isDemo 1")).toBeTruthy();
+    expect(within(panel).getByText(/Bot says: HALT kept/)).toBeTruthy();
+    expect(within(panel).getByTestId("heartbeat").textContent).toBe("5 min ago");
+  });
+
+  it("shortens versions", () => {
+    expect(shortVersion("0123456789abcdef")).toBe("01234567");
+    expect(shortVersion(null)).toBe("none");
   });
 });

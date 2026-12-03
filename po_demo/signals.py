@@ -47,7 +47,11 @@ class SignalSource:
 
     def __init__(self, path, channels=None):
         self.uri = pathlib.Path(path).absolute().as_uri() + "?mode=ro"
-        self.channels = normalize_channels(channels if channels is not None else DEFAULT_CHANNELS)
+        self.set_channels(channels if channels is not None else DEFAULT_CHANNELS)
+
+    def set_channels(self, channels):
+        """Replace the traded chats (dashboard mode changes them at run time)."""
+        self.channels = normalize_channels(channels)
         self.chats = set(self.channels)
 
     def _connect(self):
