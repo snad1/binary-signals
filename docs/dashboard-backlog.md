@@ -72,6 +72,9 @@ Per PO account, all editable (step-up 2FA for REAL):
 - 6.1 Bot status per account: connected, demo verified, balance, last heartbeat, HALT state.
 - 6.2 Running and scheduled ladders: asset, direction, level, stake, payout, time to result.
 - 6.3 Controls: pause/resume new ladders, stop after current ladders, clear HALT (step-up 2FA).
+- Built (branch feat/dashboard-live-view): status from the bot's database (last activity, HALT file, balance, today,
+  stale warning), ladders with countdowns and next-level cost, 10 s freshness, controls stored as desired state.
+  "Connected" and "demo verified" need a heartbeat from the bot, and the controls need the bot to read them: Epic 8.
 
 ## Epic 7: Analytics and reports
 - 7.1 Date ranges: today, yesterday, last 7 days, last 30 days, all time, custom from/to (date and time).

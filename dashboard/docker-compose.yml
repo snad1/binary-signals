@@ -26,6 +26,9 @@ services:
       PO_DEMO_DB: /data/po-demo/po_demo.db
       SIGNALS_DB: /data/binary-signals/signals.db
       SNAPSHOT_MAX_AGE_S: "60"
+      # the Live page's own copy of po_demo.db; the summary copy above stays at 60 s
+      LIVE_SNAPSHOT_MAX_AGE_S: "10"
+      LIVE_STALE_AFTER_MIN: "15"
     volumes:
       # Read-only: the dashboard copies these into its own /tmp and never writes to the bots' files.
       - ${PO_DEMO_DATA_DIR:-/opt/po-demo/data}:/data/po-demo:ro

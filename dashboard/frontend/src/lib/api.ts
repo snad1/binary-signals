@@ -436,3 +436,107 @@ export interface MoneyExport {
     config_json: string;
   }[];
 }
+
+export interface LiveInFlight {
+  level: number;
+  attempt: number;
+  stake: number | null;
+  payout_pct: number | null;
+  status: string | null;
+  open_utc: number | null;
+  expected_close_utc: number | null;
+}
+
+export interface LiveLadder {
+  id: number;
+  status: "running" | "scheduled";
+  asset: string | null;
+  direction: string | null;
+  channel: string | null;
+  created_utc: number | null;
+  entry_utc: number | null;
+  started_utc: number | null;
+  payout_at_entry: number | null;
+  level: number;
+  attempt: number;
+  max_level: number;
+  base_stake: number;
+  order: LiveInFlight | null;
+  holding: { level: number; payout_pct: number | null; below_pct: number } | null;
+  note: string | null;
+  staked: number;
+  lost: number;
+  next: { level: number; stake: number; payout_pct: number | null; staked_after: number } | null;
+}
+
+export interface RecentLadder {
+  id: number;
+  status: string;
+  asset: string | null;
+  direction: string | null;
+  channel: string | null;
+  entry_utc: number | null;
+  ended_utc: number | null;
+  final_level: number | null;
+  pnl: number | null;
+  payout_at_entry: number | null;
+  note: string | null;
+  orders: number;
+  staked: number;
+  biggest_stake: number | null;
+}
+
+export interface Live {
+  generated_at: number;
+  data_as_of: number | null;
+  signals_as_of: number | null;
+  max_age_s: number;
+  status: {
+    last_activity_utc: number | null;
+    last_activity: string | null;
+    heartbeat_utc: number | null;
+    halted: boolean;
+    balance: { value: number; at: number | null } | null;
+    running: number;
+    scheduled: number;
+    today: { date: string; ladders: number; pnl: number };
+    newest_signal_utc: number | null;
+    signals_readable: boolean;
+    stale: boolean;
+    stale_after_min: number;
+  };
+  running: LiveLadder[];
+  recent: RecentLadder[];
+}
+
+export type ControlAction = "pause" | "resume" | "stop_after_current" | "clear_halt";
+
+export interface ControlState {
+  new_ladders: "allowed" | "paused";
+  stop_after_current: boolean;
+  halt_clear_requested_at: string | null;
+}
+
+export interface AccountControl {
+  account_id: number;
+  label: string;
+  kind: PoKind;
+  enabled: boolean;
+  user_email: string;
+  balance: number | null;
+  balance_at: string | null;
+  version: number;
+  state: ControlState;
+  updated_at: string | null;
+  updated_by: string | null;
+  applied_at: string | null;
+}
+
+export interface ControlVersion {
+  version: number;
+  action: ControlAction;
+  state: ControlState;
+  created_at: string;
+  created_by: string | null;
+  applied_at: string | null;
+}

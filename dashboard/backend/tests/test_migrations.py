@@ -19,8 +19,9 @@ HERE = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 TABLES_0001 = {"users", "auth_sessions", "po_accounts", "channels", "settings", "audit_log"}
 TABLES_0003 = TABLES_0001 | {"invites", "recovery_codes", "login_failures"}
 TABLES_0004 = TABLES_0003 | {"channel_samples", "po_account_channels"}
-TABLES = TABLES_0004 | {"money_settings"}
-HEAD = "0005"
+TABLES_0005 = TABLES_0004 | {"money_settings"}
+TABLES = TABLES_0005 | {"bot_controls"}
+HEAD = "0006"
 COLS_0002 = {"users": {"totp_confirmed_at", "totp_last_step", "disabled_at"},
              "auth_sessions": {"token_hash", "stage", "last_2fa_at", "ip", "user_agent"},
              "audit_log": {"ip", "user_agent"}}
@@ -213,7 +214,7 @@ def test_0005_up_and_down_keeps_accounts(engine):
                           {"u": uid}).scalar()
     with engine.begin() as con:
         command.upgrade(_cfg(con), "0005")
-        assert _tables(con) == TABLES
+        assert _tables(con) == TABLES_0005
         assert con.execute(text("SELECT count(*) FROM money_settings")).scalar() == 0
         row = con.execute(text("INSERT INTO money_settings(account_id, version, data) VALUES (:a, 1, '{}') "
                                "RETURNING source, changed, created_at IS NOT NULL AS stamped"), {"a": aid}).one()
@@ -232,3 +233,43 @@ def test_0005_up_and_down_keeps_accounts(engine):
         assert _tables(con) == TABLES_0004
         assert con.execute(text("SELECT label FROM po_accounts")).scalar() == "e"
         assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0004"
+
+
+def test_0006_up_and_down_keeps_accounts_and_money_settings(engine):
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0005")
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('a@b.c', 'h') RETURNING id")).scalar()
+        aid = con.execute(text("INSERT INTO po_accounts(user_id, label) VALUES (:u, 'd') RETURNING id"),
+                          {"u": uid}).scalar()
+        con.execute(text("INSERT INTO money_settings(account_id, version, data) VALUES (:a, 1, '{}')"), {"a": aid})
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0006")
+        assert _tables(con) == TABLES
+        assert con.execute(text("SELECT count(*) FROM bot_controls")).scalar() == 0
+        row = con.execute(text("INSERT INTO bot_controls(account_id, version, action) VALUES (:a, 1, 'pause') "
+                               "RETURNING new_ladders, stop_after_current, halt_clear_requested_at, applied_at, "
+                               "created_at IS NOT NULL AS stamped"), {"a": aid}).one()
+        assert tuple(row) == ("allowed", False, None, None, True)
+    for bad in ("INSERT INTO bot_controls(account_id, version, action) VALUES (:a, 1, 'pause')",
+                "INSERT INTO bot_controls(account_id, version, action) VALUES (:a, 2, 'reboot')",
+                "INSERT INTO bot_controls(account_id, version, action, new_ladders) VALUES (:a, 3, 'pause', 'off')"):
+        with pytest.raises(IntegrityError), engine.begin() as con:
+            con.execute(text(bad), {"a": aid})
+    with engine.begin() as con:
+        con.execute(text("DELETE FROM users WHERE id = :u"), {"u": uid})
+        assert con.execute(text("SELECT count(*) FROM bot_controls")).scalar() == 0
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('a@b.c', 'h') RETURNING id")).scalar()
+        aid = con.execute(text("INSERT INTO po_accounts(user_id, label) VALUES (:u, 'e') RETURNING id"),
+                          {"u": uid}).scalar()
+        con.execute(text("INSERT INTO money_settings(account_id, version, data) VALUES (:a, 1, '{}')"), {"a": aid})
+        con.execute(text("INSERT INTO bot_controls(account_id, version, action) VALUES (:a, 1, 'resume')"),
+                    {"a": aid})
+    with engine.begin() as con:
+        command.downgrade(_cfg(con), "0005")
+        assert _tables(con) == TABLES_0005
+        assert con.execute(text("SELECT label FROM po_accounts")).scalar() == "e"
+        assert con.execute(text("SELECT count(*) FROM money_settings")).scalar() == 1
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == "0005"
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "head")
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD

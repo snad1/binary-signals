@@ -240,6 +240,31 @@ class MoneySettings(Base):
     created_at: Mapped[datetime] = _now()
 
 
+class BotControl(Base):
+    """One saved version of a PO account's desired bot control state (Epic 6): may the bot start new ladders,
+    should it stop once the running ones finish, and the last request to clear a HALT. Rows are never updated by
+    the dashboard: the highest `version` is the current state, older rows are the history. No row means
+    "running normally". The bot does not read this yet; Epic 8 makes it read the newest row and set `applied_at`."""
+
+    __tablename__ = "bot_controls"
+    __table_args__ = (
+        UniqueConstraint("account_id", "version"),
+        CheckConstraint("action IN ('pause', 'resume', 'stop_after_current', 'clear_halt')", name="action"),
+        CheckConstraint("new_ladders IN ('allowed', 'paused')", name="new_ladders"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("po_accounts.id", ondelete="CASCADE"), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    new_ladders: Mapped[str] = mapped_column(String(16), nullable=False, server_default="allowed")
+    stop_after_current: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    halt_clear_requested_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _now()
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
     __table_args__ = (Index("ix_audit_log_at", "at"),)
