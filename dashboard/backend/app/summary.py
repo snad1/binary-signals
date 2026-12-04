@@ -13,7 +13,7 @@ from datetime import UTC, datetime
 from po_demo import mg, report
 
 FINISHED = report.FINISHED
-STOPPED = ("aborted", "interrupted", "missed_restart")
+STOPPED = report.STOPPED
 SETTLED = ("win", "loss", "tie")
 
 Row = dict

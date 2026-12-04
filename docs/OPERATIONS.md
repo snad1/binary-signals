@@ -173,6 +173,12 @@ you downgrade it (each migration's downgrade is tested up/down/up).
 
 ## 9. Known limits
 
+- Pocket Option cannot close an open order early (no close/sell message in its protocol): the Live page's ladder
+  controls cancel scheduled or holding ladders and stop a running one after its order in flight settles.
+- Deploy order for flexible expiry (migration `0011`): po-demo first (its new code reads old and new dashboard
+  payloads), then the dashboard. A dashboard deployed first sends `expiry_mode` and `ladder_controls`, which the old
+  bot refuses as unknown keys: it keeps trading on its cached config until po-demo is deployed.
+
 - A po-demo restart never resumes a ladder; held ladders can block a deploy for up to 24 h.
 - Pocket Option allows one socket per session: never run a probe or a dashboard "Test connection" on the session a
   bot uses (the dashboard refuses while a bot reports connected on it).

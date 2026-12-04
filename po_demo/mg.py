@@ -58,6 +58,24 @@ def next_boundary(t, step=300, min_lead=1.0):
     return b
 
 
+def expiry_boundary(t, step, min_lead=1.0):
+    """Next entry mark for a timeless signal with an expiry of `step` seconds: the next UTC time strictly after t
+    whose seconds since UTC midnight are a multiple of step, with at least min_lead seconds left to send the order.
+
+    1 min -> the next minute, 2 min -> even minutes (09:38 -> 09:40), 3 min -> :00, :03, :06 .., 5 min -> :00, :05 ..,
+    1 h -> the next full hour. Midnight UTC is always a mark, so a step that does not divide a day (7 min) restarts
+    from 00:00 each day. UTC has no DST, so the marks never shift.
+    """
+    step = int(step)
+    if step <= 0:
+        raise ValueError("expiry must be positive")
+    day = math.floor(t / 86_400) * 86_400
+    b = min(day + (math.floor((t - day) / step) + 1) * step, day + 86_400)
+    if b - t < min_lead:
+        return expiry_boundary(b, step, 0.0)
+    return b
+
+
 def break_even(r):
     """Win rate needed to break even at net payout ratio r."""
     return 1.0 / (1.0 + r)

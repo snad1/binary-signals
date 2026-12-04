@@ -3,7 +3,19 @@
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
-import { ApiError, apiFetch, getJson, type AccountControl, type BotLink, type ControlAction, type ControlVersion, type Live, type LiveLadder } from "@/lib/api";
+import {
+  ApiError,
+  apiFetch,
+  getJson,
+  type AccountControl,
+  type BotLink,
+  type ControlAction,
+  type ControlVersion,
+  type LadderAction,
+  type LadderControlState,
+  type Live,
+  type LiveLadder,
+} from "@/lib/api";
 import { errorText } from "@/lib/auth";
 import { ago, dateTime, level, money, signedMoney, tone, when } from "@/lib/format";
 
@@ -86,13 +98,110 @@ function Direction({ d }: { d: string | null }) {
   return <Tag tone={d.toUpperCase() === "CALL" ? "success" : "danger"}>{d.toUpperCase()}</Tag>;
 }
 
-function LadderRow({ x, now }: { x: LiveLadder; now: number }) {
+const EXPIRY_FROM: Record<NonNullable<LiveLadder["expiry_source"]>, string> = {
+  signal: "from the signal",
+  channel: "channel default",
+  money: "Money page",
+};
+
+/** An order length as people read it: "30 s", "1 min", "1 h". */
+export function expiryText(s: number): string {
+  if (s % 3600 === 0) return `${s / 3600} h`;
+  return s % 60 === 0 ? `${s / 60} min` : `${s} s`;
+}
+
+export const OPEN_ORDER_NOTE = "Pocket Option cannot close an open order early: it always runs to its expiry.";
+
+const LADDER_LABEL: Record<LadderAction, string> = {
+  cancel: "Cancel ladder",
+  stop_after_level: "Finish this level, then stop",
+  continue: "Continue",
+};
+
+/** The per-ladder buttons the bot can honour right now: cancel before the first order or while holding, finish the
+ *  level in flight and stop, and undo that while the order still runs. */
+export function ladderActions(x: LiveLadder): LadderAction[] {
+  const want = x.control?.action ?? null;
+  if (want === "cancel") return [];
+  if (want === "stop_after_level") return ["continue"];
+  if (x.order) return ["stop_after_level"];
+  return ["cancel"];
+}
+
+const LADDER_CONFIRM: Record<LadderAction, string> = {
+  cancel: "No further order is placed for this ladder. A scheduled one ends with no trade; a holding one keeps the losses so far as its result. The slot is freed and normal trading carries on.",
+  stop_after_level: `The order in flight runs to its expiry. If it wins, the ladder is won; if not, no next Martingale level is placed and the losses so far are kept. ${OPEN_ORDER_NOTE}`,
+  continue: "The ladder carries on with its next Martingale level as normal.",
+};
+
+function requestText(c: LadderControlState): string {
+  const what = c.action === "cancel" ? "cancel asked" : "stops after this level";
+  return `${what}${c.applied ? "" : " (waiting for the bot)"}`;
+}
+
+function LadderActions({ x, accountId, isReal }: { x: LiveLadder; accountId: number; isReal: boolean }) {
+  const qc = useQueryClient();
+  const [confirm, setConfirm] = useState<LadderAction | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const actions = ladderActions(x);
+
+  async function send(action: LadderAction) {
+    setConfirm(null);
+    setBusy(true);
+    setErr(null);
+    try {
+      await apiFetch<LadderControlState>(`/api/live/accounts/${accountId}/ladders/${x.id}/control`, { method: "POST", body: { action } });
+      await qc.invalidateQueries({ queryKey: ["live", accountId] });
+    } catch (e) {
+      setErr(errorText(e, "Could not record the request."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="flex flex-col items-end gap-1">
+      {x.control ? (
+        <Tag tone="warning" data-testid={`ladder-request-${x.id}`}>
+          {requestText(x.control)}
+        </Tag>
+      ) : null}
+      {actions.map((a) => (
+        <Button key={a} variant={a === "continue" ? "secondary" : "danger"} disabled={busy} onClick={() => (a === "continue" ? void send(a) : setConfirm(a))}>
+          {LADDER_LABEL[a]}
+        </Button>
+      ))}
+      {x.order ? <span className="max-w-[14rem] text-right text-p2 text-subtle">{OPEN_ORDER_NOTE}</span> : null}
+      {err ? <span className="text-p2 text-danger">{err}</span> : null}
+      {confirm ? (
+        <ConfirmDialog
+          title={`${LADDER_LABEL[confirm]}: ${x.asset ?? "ladder"} ${x.direction ?? ""}?`}
+          confirmLabel={LADDER_LABEL[confirm]}
+          danger
+          onCancel={() => setConfirm(null)}
+          onConfirm={() => void send(confirm)}
+        >
+          <p>{LADDER_CONFIRM[confirm]}</p>
+          <p className="mt-2">{isReal ? "REAL account: asks for a 2FA code. " : ""}{EPIC8_NOTE}</p>
+        </ConfirmDialog>
+      ) : null}
+    </div>
+  );
+}
+
+function LadderRow({ x, now, accountId, isReal }: { x: LiveLadder; now: number; accountId: number | null; isReal: boolean }) {
   const o = x.order;
   return (
     <tr className="border-t border-border-subtle" data-testid={`ladder-${x.id}`}>
       <td className={td}>
         <div className="font-semibold">{x.asset ?? "-"}</div>
         <div className="text-p2 text-muted">{x.channel ?? "-"}</div>
+        {x.expiry_s ? (
+          <div className="text-p2 text-muted" data-testid={`ladder-expiry-${x.id}`}>
+            {expiryText(x.expiry_s)} expiry, {EXPIRY_FROM[x.expiry_source ?? "money"]}
+          </div>
+        ) : null}
       </td>
       <td className={td}>
         <Direction d={x.direction} />
@@ -145,6 +254,7 @@ function LadderRow({ x, now }: { x: LiveLadder; now: number }) {
           <span className="text-p2 text-muted">last level</span>
         )}
       </td>
+      <td className={num}>{accountId === null ? "-" : <LadderActions x={x} accountId={accountId} isReal={isReal} />}</td>
     </tr>
   );
 }
@@ -453,13 +563,16 @@ function RecentTable({ data }: { data: Live }) {
               <td className={td}>{dateTime(r.ended_utc, Intl.DateTimeFormat().resolvedOptions().timeZone)}</td>
               <td className={td}>
                 <div>{r.asset ?? "-"}</div>
-                <div className="text-p2 text-muted">{r.channel ?? "-"}</div>
+                <div className="text-p2 text-muted">
+                  {r.channel ?? "-"}
+                  {r.expiry_s ? `, ${expiryText(r.expiry_s)}` : ""}
+                </div>
               </td>
               <td className={td}>
                 <Direction d={r.direction} />
               </td>
               <td className={td}>
-                <Tag tone={r.status === "won" ? "success" : r.status === "full_loss" ? "danger" : "neutral"}>{r.status.replace("_", " ")}</Tag>
+                <Tag tone={r.status === "won" ? "success" : r.status === "full_loss" ? "danger" : "neutral"}>{r.status.replaceAll("_", " ")}</Tag>
                 {r.note ? <div className="mt-1 max-w-xs truncate text-p2 text-muted" title={r.note}>{r.note}</div> : null}
               </td>
               <td className={num}>{level(r.final_level)}</td>
@@ -559,11 +672,12 @@ export function LiveClient() {
                       <th className={`${th} text-right`}>Time left</th>
                       <th className={`${th} text-right`}>Staked so far</th>
                       <th className={`${th} text-right`}>Next level</th>
+                      <th className={`${th} text-right`}>Actions</th>
                     </tr>
                   </thead>
                   <tbody>
                     {data.running.map((x) => (
-                      <LadderRow key={x.id} x={x} now={serverNow} />
+                      <LadderRow key={x.id} x={x} now={serverNow} accountId={pickedKey} isReal={picked?.kind === "real"} />
                     ))}
                   </tbody>
                 </table>

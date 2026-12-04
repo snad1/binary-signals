@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AccountControl, BotLink, Live, Me } from "@/lib/api";
 
-import { EPIC8_NOTE, LiveClient, POLL_MS, RESTART_NOTE, clockTime, countdown, heldFor, liveUrl, shortVersion } from "./LiveClient";
+import { EPIC8_NOTE, LiveClient, OPEN_ORDER_NOTE, POLL_MS, RESTART_NOTE, clockTime, countdown, expiryText, heldFor, ladderActions, liveUrl, shortVersion } from "./LiveClient";
 import { StepUpProvider } from "./StepUpDialog";
 
 const me = (role: "owner" | "user"): Me => ({ id: 1, email: "owner@x.io", role, stage: "full", last_2fa_at: null, recovery_codes_left: 10 });
@@ -93,6 +93,8 @@ function live(nowS: number, over: Partial<Live["status"]> = {}): Live {
         staked: 0,
         lost: 0,
         next: { level: 0, stake: 1, payout_pct: null, staked_after: 1 },
+        expiry_s: 60,
+        expiry_source: "signal",
       },
     ],
     recent: [
@@ -172,6 +174,8 @@ function setup({ role = "owner", status = {}, stepUp = false, bot = null, extra 
         steppedUp = true;
         return json(200, { ok: true });
       }
+      const lad = url.match(/^\/api\/live\/accounts\/7\/ladders\/(\d+)\/control$/);
+      if (lad) return json(200, { ladder_id: Number(lad[1]), action: body.action, version: 1, created_at: "2027-01-15T08:00:00Z", created_by: "owner@x.io", applied: false });
       if (url === "/api/live/accounts/7/control") {
         if (stepUp && !steppedUp) return json(403, { detail: "Confirm with a code from your authenticator app.", code: "step_up_required" });
         const paused = body.action === "pause" || body.action === "stop_after_current";
@@ -389,5 +393,43 @@ describe("LiveClient", () => {
   it("shortens versions", () => {
     expect(shortVersion("0123456789abcdef")).toBe("01234567");
     expect(shortVersion(null)).toBe("none");
+  });
+});
+
+describe("ladder controls and expiry", () => {
+  it("offers only what the bot can honour for each ladder", () => {
+    const l = live(1000).running;
+    expect(ladderActions(l[0])).toEqual(["stop_after_level"]);   // order in flight: no early close on Pocket Option
+    expect(ladderActions(l[1])).toEqual(["cancel"]);             // holding
+    expect(ladderActions(l[2])).toEqual(["cancel"]);             // scheduled
+    const asked = { ladder_id: 1, version: 1, created_at: "", created_by: null, applied: false };
+    expect(ladderActions({ ...l[0], control: { ...asked, action: "stop_after_level" } })).toEqual(["continue"]);
+    expect(ladderActions({ ...l[2], control: { ...asked, action: "cancel" } })).toEqual([]);
+    expect([expiryText(30), expiryText(60), expiryText(180), expiryText(3600)]).toEqual(["30 s", "1 min", "3 min", "1 h"]);
+  });
+
+  it("shows each ladder's expiry and sends a confirmed cancel for that ladder", async () => {
+    const { posts } = setup();
+    const row = await screen.findByTestId("ladder-3");
+    expect(within(row).getByTestId("ladder-expiry-3").textContent).toBe("1 min expiry, from the signal");
+    const open = screen.getByTestId("ladder-1");
+    expect(within(open).getByText(OPEN_ORDER_NOTE)).toBeTruthy();
+    expect(within(open).queryByRole("button", { name: "Cancel ladder" })).toBeNull();
+    fireEvent.click(within(row).getByRole("button", { name: "Cancel ladder" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByRole("button", { name: "Cancel ladder" }));
+    await waitFor(() => expect(posts().length).toBe(1));
+    expect(posts()[0]).toMatchObject({ url: "/api/live/accounts/7/ladders/3/control", body: { action: "cancel" } });
+  });
+
+  it("finish this level then stop on a ladder with an open order", async () => {
+    const { posts } = setup();
+    const row = await screen.findByTestId("ladder-1");
+    fireEvent.click(within(row).getByRole("button", { name: "Finish this level, then stop" }));
+    const dialog = await screen.findByRole("dialog");
+    expect(dialog.textContent).toContain(OPEN_ORDER_NOTE);
+    fireEvent.click(within(dialog).getByRole("button", { name: "Finish this level, then stop" }));
+    await waitFor(() => expect(posts().length).toBe(1));
+    expect(posts()[0]).toMatchObject({ url: "/api/live/accounts/7/ladders/1/control", body: { action: "stop_after_level" } });
   });
 });

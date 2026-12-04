@@ -29,15 +29,45 @@ Demo only, enforced in code (see "Demo lock").
   new $1 would exceed $500 (`exposure_cap`). Before every order the last demo balance must cover the stake.
 
 ## Timing rule (Snad)
-- Sources with no entry time (PocketSignals, recorder flag `entry_aligned_5min`): the first order goes on the
-  **next 5-minute UTC boundary strictly after the bot sees the signal**: seen 09:16 or 09:19 -> 09:20; seen
-  exactly 09:10:00 -> 09:15; seen 09:14:59.9 -> 09:20 (less than 1 s left to send).
+- Sources with no entry time (PocketSignals, recorder flags `entry_aligned`, and `entry_aligned_5min` on M5 cards):
+  the first order goes on the **next UTC mark of the ladder's expiry strictly after the bot sees the signal**, a mark
+  being a time whose seconds since UTC midnight are a multiple of the expiry (`mg.expiry_boundary`). 5 min: seen
+  09:16 or 09:19 -> 09:20, exactly 09:10:00 -> 09:15, 09:14:59.9 -> 09:20 (less than 1 s left to send). 1 min: the
+  next minute. 2 min: even minutes (09:38 -> 09:40). 3 min: 09:00, 09:03, 09:06 ... 15 min: :00/:15/:30/:45. 1 h: the
+  next full hour. An expiry that does not divide a day (7 min) restarts its marks at 00:00 UTC. UTC has no DST.
 - Sources that state an entry time: the first order goes at **that time** if it is still ahead (at least 1 s);
   a call posted at or after its own entry time (Evelyn often posts calls late, with the result) is skipped as
   `late` (Snad, 2026-11-30).
 - Each later level (or tie repeat) goes in straight away once the previous result is known: L0 09:20:00,
   L1 about 09:25:01, L2 about 09:30:02. `mg_entries` are stored, not used.
-One helper does this: `mg.next_boundary(t)`.
+One helper does this: `mg.expiry_boundary(t, expiry)`; later levels use the same expiry.
+
+## Expiry per ladder
+Precedence (dashboard money key `expiry_mode`):
+1. `signal` (dashboard default): the signal's own expiry (`Expiration: M1/M2/M3/M5/M15/M30/H1/S30`, or a channel's
+   expiry field); when the post states none, the recorder already filled in the channel's default expiry
+   (`expiry_defaulted`, shown as "channel default"); the Money page expiry only when the signal row carries none.
+2. `fixed` (override, and file mode always): every ladder uses the money `expiry_s` (file mode: 300 s, unchanged).
+Pocket Option takes 5 s to 4 h; a signal outside that is skipped as `bad_expiry`. Each ladder stores `expiry_s` and
+`expiry_source` (signal, channel, money); older rows have NULL = 300 s. The 70% hold re-checks the payout on every
+mark of the ladder's own expiry, and expected close / close timeout use it too.
+
+## Ladder controls from the Live page (dashboard mode)
+The config carries `ladder_controls` (version + `{ladder_id, action}` items, `cancel` or `stop_after_level`). The bot
+checks them only where no order is open, so an order in flight always runs to expiry and is settled:
+- `cancel` on a scheduled ladder: ends it at once (a waiting ladder is woken), no order, status `cancelled_by_user`.
+- `cancel` on a holding ladder (or between levels): ends it with its losses, status `stopped_by_user`, slot freed.
+- `stop_after_level`: the order in flight runs to expiry; a win ends the ladder `won`, a loss or tie ends it
+  `stopped_by_user` with no next level. On a scheduled ladder level 0 is placed, then the same rule.
+- `continue` (dashboard) removes the item, so the ladder carries on.
+The bot reports `applied_ladder_control_version`. Both user statuses count as "stopped early" in the report and
+Analytics (by reason), never as full losses.
+
+**No early close.** Pocket Option offers no message to close or sell an open option for money back: the bot's
+protocol (`protocol.py`) and the public libraries ChipaDevTeam/BinaryOptionsTools-v2 (commit 300569e: only
+`openOrder`, `openPendingOrder`, `cancelPendingOrder`, `successcloseOrder` as the expiry result; `sell()` there means a
+PUT) and ChipaDevTeam/PocketOptionAPI (commit 9cbdd1e: `openOrder` only) have none. `cancelPendingOrder` cancels a
+pending (not yet opened) order, which this bot never uses. So an open order can only run to expiry.
 
 ## Settings from the dashboard (Epic 8 phase A)
 `config.json` key `settings_source`: `"file"` (default) or `"dashboard"`. In file mode nothing changes: the bot reads

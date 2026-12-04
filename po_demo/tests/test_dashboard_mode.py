@@ -320,7 +320,8 @@ def test_new_expiry_and_floor_apply_to_new_ladders(settings, guard):
         server = FakePOServer(results=["win"])
         bot = await make_bot(settings, server, guard, clock=FakeClock(T0 + 60))
         bot.apply_remote(settings.with_dashboard(settings.channels, money_rules.to_po_config(
-            {**money_rules.DEFAULTS, "expiry_s": 60, "min_payout_pct": 90.0, "min_entry_payout_pct": 90.0,
+            {**money_rules.DEFAULTS, "expiry_s": 60, "expiry_mode": "fixed", "min_payout_pct": 90.0,
+             "min_entry_payout_pct": 90.0,
              "hold_below_pct": 90.0})), dash.Controls(), "eeee000000000005")
         bot.handle_signal(make_signal())
         await asyncio.gather(*list(bot.tasks))

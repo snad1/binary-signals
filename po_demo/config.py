@@ -37,7 +37,7 @@ SESSION_SOURCES = ("file", "dashboard")
 DEFAULT_DASHBOARD_URL = "http://127.0.0.1:9502"
 # Money keys the dashboard sets in dashboard mode. In file mode config.json never sets the first four: they keep
 # their defaults below, which are the values the bot has always run with.
-DASHBOARD_MONEY_KEYS = ("base_stake", "expiry_s", "max_level", "min_payout_pct", "min_entry_payout_pct",
+DASHBOARD_MONEY_KEYS = ("base_stake", "expiry_s", "expiry_mode", "max_level", "min_payout_pct", "min_entry_payout_pct",
                         "hold_below_pct", "hold_max_s", "max_ladder_cost", "exposure_cap")
 
 
@@ -65,6 +65,9 @@ class Settings:
     signals_db: str = "/opt/binary-signals/data/signals.db"
     channels: dict = field(default_factory=lambda: dict(DEFAULT_CHANNELS))
     expiry_s: int = 300
+    # "fixed" keeps file mode as it always was (every ladder 5 min on 5-minute marks); dashboard mode defaults to
+    # "signal" (po_demo.money_rules), where each ladder takes the signal's own expiry and aligns its entry to it.
+    expiry_mode: str = "fixed"
     boundary_s: int = 300
     min_lead_s: float = 1.0
     base_stake: float = 1.0
@@ -180,6 +183,9 @@ class Settings:
         holding it keeps its settings."""
         out = dataclasses.replace(self, channels=dict(channels))
         for key in DASHBOARD_MONEY_KEYS:
+            if key == "expiry_mode":
+                out.expiry_mode = str(money.get(key) or "fixed")
+                continue
             setattr(out, key, int(money[key]) if key in ("expiry_s", "max_level") else float(money[key]))
         out.daily_loss_stop, out.daily_profit_target = (None if v is None else float(v) for v in daily)
         return out

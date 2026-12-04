@@ -214,7 +214,8 @@ daily profit target are stored but not enforced by the bot yet.
   | Setting | Default | Rule |
   |---|---|---|
   | Base stake | 1.00 | at least 1.00 (Pocket Option's smallest stake), cents |
-  | Expiry | 5 min | 1, 2, 3, 5, 10, 15, 30 or 60 min |
+  | Expiry | 5 min | 1, 2, 3, 5, 10, 15, 30 or 60 min; with "each signal's own expiry" only used when a signal has none |
+  | Expiry source | each signal's own | `signal`: the signal's expiry, else the channel default, else the expiry above; `fixed` (override): the expiry above for every ladder |
   | Martingale levels | 7 | 0 (no Martingale) to 10 |
   | Hard payout floor (`min_payout_pct`) | 60 % | 1 to 100; the bot never opens a first order under it |
   | Minimum payout to start a ladder | 70 % | at or above the floor, at most 100 |
@@ -280,9 +281,18 @@ Another user's account answers 404. Overview (`/api/summary?account_id=N`) is sc
   HALT file in the mounted data dir, the newest `balance_before` of the bot's orders plus the last connection-test
   balance of the selected account, running and scheduled ladders, and today's (UTC) ladders and P&L with the
   summary's per-day rule (a ladder counts on the day of its aligned entry once it finished or has a P&L).
-- **Stale**: the page warns when a signal from a channel the bot copies (the chats in its `signals_seen`) was stored by
-  the recorder after the bot's last activity, that signal is at least 60 s old, and the bot has done nothing for
+- **Stale**: the page warns when a signal from a channel the bot copies (dashboard mode: the channels switched on for
+  the account in `po_account_channels`; file mode, i.e. a bot that never sent a status or reports `source: file`: the
+  chats in its `signals_seen`) was stored by the recorder after the bot's last activity, that signal is at least 60 s old, and the bot has done nothing for
   `LIVE_STALE_AFTER_MIN` (15) minutes. A quiet bot with no new signal is not stale.
+- **Ladder controls** (per ladder; own accounts, the owner any; step-up 2FA on a REAL account):
+  `POST /api/live/accounts/{id}/ladders/{ladder_id}/control` with `cancel` (scheduled or holding: no further order),
+  `stop_after_level` (finish the order in flight, then no next level) or `continue` (undo that). Stored as versioned
+  rows in `ladder_controls` (audited `ladder_control_<action>`), sent to the bot in its config, applied within its
+  poll interval, and marked applied from the bot's status. A ladder that is not active answers 409
+  `ladder_not_active`; `cancel` while an order is open answers 409 `order_open`, because Pocket Option cannot close
+  an open order early. Results: `cancelled_by_user`, `stopped_by_user` (counted as stopped early, never full losses).
+- **Expiry**: each ladder shows its order length and where it came from (signal, channel default, Money page).
 - **Running and scheduled ladders**: asset, direction, channel, current level, stake and payout of the order in flight,
   payout at entry, open time and expected close with a countdown in the browser (on the server's clock), the hold
   state from the bot's note (`holding at level N: payout X% < 70%`), what the ladder has staked so far, and what the
@@ -439,7 +449,7 @@ after switching rules on there.
 
 | Rule | Fires when | Threshold (default) |
 |---|---|---|
-| `bot_quiet` | the bot did nothing while a signal from its channels waited (the Live page's stale check), or a bot in dashboard mode sent no status report | minutes (15) |
+| `bot_quiet` | the bot did nothing while a signal from its channels waited (the Live page's stale check: the account's switched-on channels in dashboard mode, the chats in `signals_seen` in file mode), or a bot in dashboard mode sent no status report | minutes (15) |
 | `disconnected` | a fresh status report says not connected or demo not verified, for the whole threshold | minutes (5) |
 | `halt` | the HALT file exists or the bot reports halted | - |
 | `deep_mg` | a running ladder is at this Martingale level or deeper (one alert per ladder) | level (5) |
@@ -601,7 +611,8 @@ token), `bot_status` (the bot's newest report per account) and `bot_controls.ste
 with the account) and `bot_status.daily_pnl`/`daily_stop`; it changes no existing rows, and its downgrade drops
 both tables (the supervisor and its workers stop being able to call) and the two columns. `0009` adds
 `recorder_tokens`; it changes no existing rows, and its downgrade drops it (a recorder in dashboard mode then gets 401
-and keeps its cached list). Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
+and keeps its cached list). `0011` adds `ladder_controls` (per-ladder Live page requests, cascade-deleted with the
+account); it changes no existing rows, and its downgrade drops the table with that history. Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
 only. The `settings` key/value table from `0001` stays unused.
 
 ## Deploying with Coolify (binary.snadstudio.com)

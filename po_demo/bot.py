@@ -1,8 +1,15 @@
-"""Pocket Option DEMO bot: recorder signals -> 5-minute Martingale ladders on the demo account.
+"""Pocket Option DEMO bot: recorder signals -> Martingale ladders on the demo account.
 
-Timing (Snad's rules): a source without an entry time (PocketSignals) starts on the next 5-minute UTC
-boundary after the bot sees it; a source with an entry time starts at that time, and a call posted at or
-after its own entry time is skipped as late. Each later level goes in as soon as the previous result is in.
+Timing (Snad's rules): a source without an entry time (PocketSignals) starts on the next UTC mark of its expiry
+after the bot sees it (1 min: next minute, 3 min: :00/:03/.., 5 min: :00/:05/.., 1 h: next hour); a source with an
+entry time starts at that time, and a call posted at or after its own entry time is skipped as late. Each later
+level goes in as soon as the previous result is in, with the same expiry.
+
+Expiry per ladder (dashboard money `expiry_mode`): "signal" = the signal's own expiry (the recorder fills in the
+channel default when a post states none), "fixed" = the money expiry for every ladder (file mode: always 5 min).
+
+Ladder controls (dashboard, Live page): cancel a scheduled or holding ladder, or finish the level in flight and stop.
+They are checked only where no order is open, so an open order always runs to its expiry and is settled.
 
     python -m po_demo.bot run      # the service
     python -m po_demo.bot check    # offline preflight: HALT file, demo endpoint, secret frame
@@ -21,7 +28,7 @@ import sys
 import time
 import uuid
 
-from . import __version__, mapping, mg, protocol
+from . import __version__, mapping, mg, money_rules, protocol
 from .client import AuthRefused, NotReady, OrderRejected, POClient
 from .config import AUTH_EXIT, BOT_MODES, HALT_EXIT, SESSION_SOURCES, SETTINGS_SOURCES, Settings
 from .dashboard import Controls, Sync, halt_cause, may_clear_halt
@@ -47,6 +54,17 @@ class Clock:
 
 class LadderAbort(Exception):
     """Stop this ladder without placing more orders."""
+
+
+class LadderStopped(Exception):
+    """The user stopped this ladder from the Live page; `status` is cancelled_by_user or stopped_by_user."""
+
+    def __init__(self, status, note):
+        super().__init__(note)
+        self.status = status
+
+
+LADDER_STOPS = ("cancel", "stop_after_level")
 
 
 def _num(v):
@@ -84,6 +102,7 @@ class Bot:
         self.halt_note = None
         # supervisor mode: the worker's control block (drain_reason set = finish running ladders, then return)
         self.worker = worker
+        self.wake = {}            # ladder id -> Event set when a ladder control arrives for a waiting ladder
 
     # ---------- dashboard mode ----------
     def apply_remote(self, settings, controls, version=None, enabled=True, money_version=None):
@@ -92,6 +111,10 @@ class Bot:
         self.labels.update(settings.channels)
         self.src.set_channels(settings.channels)
         self.controls = controls
+        for lid in controls.ladders:
+            ev = self.wake.get(lid)
+            if ev is not None:
+                ev.set()
         self.enabled = enabled
         self.applied_version = version
         self.applied_money_version = money_version
@@ -163,6 +186,7 @@ class Bot:
             "balance": self.c.balance, "applied_version": self.applied_version,
             "applied_money_version": self.applied_money_version,
             "applied_control_version": self.controls.version if self.applied_version else None,
+            "applied_ladder_control_version": self.controls.ladder_version if self.applied_version else None,
             "state": self.state(), "source": sync.source if sync else "file", "halted": self.state() == "halted",
             "halt_reason": None, "running": len(self.s.ladders("running")),
             "scheduled": len(self.s.ladders("scheduled")),
@@ -231,15 +255,27 @@ class Bot:
         log.info("ladder %s %s pnl %+.2f %s", lid, status, pnl, kw.get("note", ""))
 
     # ---------- signals ----------
-    def _entry_time(self, sig, now):
+    def _expiry(self, sig):
+        """(seconds, source) for a new ladder: "money" when the money settings fix it (override, or the signal
+        carries none), else "signal" or "channel" (the recorder used the channel default: `expiry_defaulted`).
+        Returns (None, reason) when the signal's own expiry is outside what Pocket Option accepts."""
+        cfg = self.cfg
+        if cfg.expiry_mode != "signal" or not isinstance(sig.expiry_s, int) or sig.expiry_s <= 0:
+            return int(cfg.expiry_s), "money"
+        if not money_rules.MIN_EXPIRY_S <= sig.expiry_s <= money_rules.MAX_EXPIRY_S:
+            return None, f"expiry {sig.expiry_s} s outside {money_rules.MIN_EXPIRY_S} s to {money_rules.MAX_EXPIRY_S} s"
+        return sig.expiry_s, "channel" if "expiry_defaulted" in sig.flags else "signal"
+
+    def _entry_time(self, sig, now, expiry_s=None):
         """First-order time, or None for a late call.
 
-        Sources without an entry time (PocketSignals): the next 5-minute mark after the bot sees it.
+        Sources without an entry time (PocketSignals): the next mark of the ladder's expiry after the bot sees it
+        (seconds since UTC midnight a multiple of the expiry; 5 min gives the old 5-minute marks).
         Sources with one: their stated time, but only if it is still ahead with at least min_lead_s to send;
         a call posted at or after its own entry time (often together with its result) is late and skipped.
         """
         if sig.timeless or not sig.entry_utc:
-            return mg.next_boundary(now, self.cfg.boundary_s, self.cfg.min_lead_s)
+            return mg.expiry_boundary(now, expiry_s or self.cfg.expiry_s, self.cfg.min_lead_s)
         if sig.entry_utc - now >= self.cfg.min_lead_s:
             return sig.entry_utc
         return None
@@ -250,15 +286,18 @@ class Bot:
             return "other_channel"
         now = self.clock.now()
         channel = self.labels.get(sig.chat_id, sig.chat_id)
-        po, aligned, lid = None, None, None
+        po, aligned, lid, note = None, None, None, None
+        expiry, exp_src = self._expiry(sig)
         if sig.direction not in ("CALL", "PUT"):
             status = "unparsed"
+        elif expiry is None:
+            status, note = "bad_expiry", exp_src
         else:
             po = mapping.map_signal(sig.asset or sig.asset_raw, sig.source, self.c.assets)
             if po is None:
                 status = "no_equivalent"
             else:
-                aligned = self._entry_time(sig, now)
+                aligned = self._entry_time(sig, now, expiry)
                 lid = None if aligned is None else self.s.find_ladder(po, sig.direction, sig.entry_utc, aligned)
                 if aligned is None:
                     status = "late"   # Snad: a call posted at or after its own entry time is not traded
@@ -269,15 +308,16 @@ class Bot:
                 else:
                     lid = self.s.new_ladder(signal_id=sig.id, chat_id=sig.chat_id, channel=channel, asset=po,
                                             direction=sig.direction, channel_entry_utc=sig.entry_utc,
-                                            aligned_entry_utc=aligned, seen_utc=now, status="scheduled")
+                                            aligned_entry_utc=aligned, seen_utc=now, status="scheduled",
+                                            expiry_s=expiry, expiry_source=exp_src)
                     status = "scheduled"
                     self.spawn(self.run_ladder(lid))
         self.s.add_signal(signal_id=sig.id, chat_id=sig.chat_id, channel=channel, asset_raw=sig.asset_raw,
                           asset=sig.asset, source=sig.source, po_asset=po, direction=sig.direction,
                           channel_entry_utc=sig.entry_utc, aligned_entry_utc=aligned,
-                          mg_entries=json.dumps(sig.mg_entries), status=status, ladder_id=lid, seen_utc=now)
+                          mg_entries=json.dumps(sig.mg_entries), status=status, ladder_id=lid, seen_utc=now, note=note)
         log.info("signal %s %s %s %s -> %s%s", sig.id, channel, sig.asset, sig.direction, status,
-                 f" at {time.strftime('%H:%M:%S', time.gmtime(aligned))}Z" if aligned else "")
+                 f" at {time.strftime('%H:%M:%S', time.gmtime(aligned))}Z, {expiry} s ({exp_src})" if aligned else "")
         return status
 
     async def poll_once(self):
@@ -302,9 +342,11 @@ class Bot:
         cfg = self.cfg
         L = self.s.ladder(lid)
         asset, action = L["asset"], L["direction"].lower()
-        level, attempt, lost_exact, pnl = 0, 0, 0.0, 0.0
+        expiry = int(L["expiry_s"] or cfg.expiry_s)
+        level, attempt, lost_exact, pnl, last_level = 0, 0, 0.0, 0.0, None
         try:
-            await self.clock.sleep_until(L["aligned_entry_utc"])
+            await self._wait(lid, L["aligned_entry_utc"], ("cancel",))
+            self._check_user(lid, placed=False)
             cfg = self.cfg
             stop = self.stop_reason()
             if stop:
@@ -344,6 +386,7 @@ class Bot:
                     # (stake sized from the new payout) once it is back at or above hold_below_pct.
                     held_since = None
                     while (pct is None or pct < cfg.hold_below_pct) and cfg.hold_below_pct > 0:
+                        self._check_user(lid, placed=True)
                         now = self.clock.now()
                         held_since = held_since or now
                         if now - held_since >= cfg.hold_max_s:
@@ -352,7 +395,8 @@ class Bot:
                         self.s.set_ladder(lid, note=f"holding at level {level}: payout {pct}% < {cfg.hold_below_pct:g}%")
                         log.info("ladder %s holding at level %s: payout %s%% < %g%%", lid, level, pct,
                                  cfg.hold_below_pct)
-                        await self.clock.sleep_until(mg.next_boundary(now, cfg.boundary_s, cfg.min_lead_s))
+                        await self._wait(lid, mg.expiry_boundary(now, expiry, cfg.min_lead_s), LADDER_STOPS)
+                        self._check_user(lid, placed=True)
                         if not await self.c.wait_ready(cfg.ready_timeout_s):
                             raise LadderAbort("no demo-verified connection")
                         pct = self.c.payout(asset)
@@ -374,8 +418,9 @@ class Bot:
                 if bal is None or bal < stake:
                     raise LadderAbort(f"demo balance {bal} cannot cover stake {stake:.2f}")
                 self.exposure[lid] = stake
+                last_level = level
                 result, opnl = await self._place_and_settle(lid, level, attempt, asset, action, stake, pct, bal,
-                                                            cfg)
+                                                            cfg, expiry)
                 pnl += opnl
                 if result == "win":
                     self._end(lid, "won", pnl, final_level=level)
@@ -383,12 +428,17 @@ class Bot:
                 if result == "tie":
                     if attempt == 0:
                         attempt = 1
+                        self._check_user(lid, placed=True)
                         continue
                     raise LadderAbort(f"second tie at level {level}")
                 lost_exact += stake_exact
                 level += 1
                 attempt = 0
+                if level <= cfg.max_level:
+                    self._check_user(lid, placed=True)
             self._end(lid, "full_loss", pnl, final_level=cfg.max_level)
+        except LadderStopped as e:
+            self._end(lid, e.status, pnl, final_level=last_level, note=str(e)[:200])
         except LadderAbort as e:
             self._end(lid, "aborted", pnl, final_level=level, note=str(e)[:200])
         except GuardError:
@@ -401,21 +451,50 @@ class Bot:
             self._end(lid, "aborted", pnl, final_level=level, note=repr(e)[:200])
         finally:
             self.exposure.pop(lid, None)
+            self.wake.pop(lid, None)
 
-    async def _place_and_settle(self, lid, level, attempt, asset, action, stake, pct, bal, cfg=None):
+    def _check_user(self, lid, placed):
+        """Raise LadderStopped when the Live page asked to stop this ladder at this point. Only called while no
+        order is open. Before the first order only a cancel counts ("finish this level" then places level 0)."""
+        want = self.controls.ladders.get(lid)
+        if want is None or (not placed and want != "cancel"):
+            return
+        if not placed:
+            raise LadderStopped("cancelled_by_user", "cancelled from the Live page before its first order")
+        how = "cancelled" if want == "cancel" else "finish this level then stop"
+        raise LadderStopped("stopped_by_user", f"stopped from the Live page ({how}); losses so far kept")
+
+    async def _wait(self, lid, t, stop_on):
+        """Sleep until t, returning early when a ladder control in stop_on arrives for this ladder."""
+        ev = self.wake.setdefault(lid, asyncio.Event())
+        while self.controls.ladders.get(lid) not in stop_on and self.clock.now() < t:
+            sleeper = asyncio.ensure_future(self.clock.sleep_until(t))
+            waiter = asyncio.ensure_future(ev.wait())
+            try:
+                done, _ = await asyncio.wait({sleeper, waiter}, return_when=asyncio.FIRST_COMPLETED)
+            finally:
+                for f in (sleeper, waiter):
+                    if not f.done():
+                        f.cancel()
+            ev.clear()
+            if sleeper in done:
+                return
+
+    async def _place_and_settle(self, lid, level, attempt, asset, action, stake, pct, bal, cfg=None, expiry=None):
         cfg = cfg or self.cfg
+        expiry = int(expiry or cfg.expiry_s)
         rid = str(uuid.uuid4())
         now = self.clock.now()
         try:
             oid = self.s.insert_order(ladder_id=lid, level=level, attempt=attempt, stake=stake, payout_pct=pct,
                                       request_id=rid, status="sending", open_utc=now,
-                                      expected_close_utc=now + cfg.expiry_s, balance_before=bal)
+                                      expected_close_utc=now + expiry, balance_before=bal)
         except sqlite3.IntegrityError:
             raise LadderAbort(f"level {level} attempt {attempt} already placed; not placing it twice") from None
         tries = 0
         while True:
             try:
-                opened = await self.c.place_order(asset, stake, action, rid, cfg.expiry_s, cfg.open_timeout_s)
+                opened = await self.c.place_order(asset, stake, action, rid, expiry, cfg.open_timeout_s)
                 break
             except OrderRejected as e:
                 # A failopenOrder means nothing was opened, so resending is safe. PO answered IncorrectExpTime to
@@ -425,7 +504,7 @@ class Bot:
                     log.info("ladder %s level %s: %s, retry %d in %.0f s", lid, level, e, tries, cfg.exptime_retry_s)
                     await self.clock.sleep(cfg.exptime_retry_s)
                     rid, now = str(uuid.uuid4()), self.clock.now()
-                    self.s.set_order(oid, request_id=rid, open_utc=now, expected_close_utc=now + cfg.expiry_s,
+                    self.s.set_order(oid, request_id=rid, open_utc=now, expected_close_utc=now + expiry,
                                      note=f"IncorrectExpTime x{tries}")
                     continue
                 self.s.set_order(oid, status="failed", note=str(e)[:200])
@@ -447,7 +526,7 @@ class Bot:
             raise LadderAbort("open reply without deal id")
         self.s.set_order(oid, status="open", deal_id=did, payout_pct=pct_used)
         try:
-            deal = await self.c.wait_close(did, cfg.expiry_s + cfg.close_grace_s)
+            deal = await self.c.wait_close(did, expiry + cfg.close_grace_s)
         except TimeoutError:
             self.s.set_order(oid, status="unknown", note="no close event")
             raise LadderAbort(f"deal {did} never reported closed") from None

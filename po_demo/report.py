@@ -15,6 +15,9 @@ from . import mg
 from .config import Settings
 
 FINISHED = ("won", "full_loss")
+# Ladders the user ended from the Live page: never counted as a full loss, shown with the other early stops.
+USER_STOPPED = ("cancelled_by_user", "stopped_by_user")
+STOPPED = ("aborted", "interrupted", "missed_restart", *USER_STOPPED)
 COMPACT_LIMIT = 1500
 
 
@@ -120,6 +123,9 @@ def _counts_text(st):
            f"cap {ls.get('capped', 0)} "
            f"lowpay {ls.get('low_payout', 0)} costly {ls.get('too_costly', 0)} "
            f"abort {aborted} int {ls.get('interrupted', 0)} closed {ls.get('closed', 0)}")
+    user = sum(ls.get(s, 0) for s in USER_STOPPED)
+    if user:
+        txt += f" user {user}"
     if st["offset_med_min"] is not None:
         txt += f" | entry {st['offset_med_min']:+.0f}m vs chan ({st['after_channel']}/{st['n_offsets']} after)"
     return txt
@@ -223,7 +229,7 @@ def plain(ladders, orders, signals, halted=False, now=None):
     if days:
         out.append("Per day (UTC): " + " | ".join(f"{d} {_money(p)} ({n})" for d, (n, p) in days.items()))
     ls = total["lad_status"]
-    stopped = [x for x in ladders if x["status"] in ("aborted", "interrupted", "missed_restart")]
+    stopped = [x for x in ladders if x["status"] in STOPPED]
     line = (f"Ladders: {total['finished']} finished, {ls.get('won', 0)} won, "
             f"{total['full_loss']} lost all the way")
     if stopped:

@@ -19,7 +19,7 @@ from sqlalchemy.orm import Session
 
 from ..auth.core import AuthError
 from ..auth.deps import Auth, get_db, owned
-from ..models import PoAccount
+from ..models import BotStatus, PoAccount
 from ..settings import Settings
 from ..snapshot import Snapshot, ro_uri
 
@@ -37,6 +37,18 @@ def account_db_path(settings: Settings, account_id: int) -> str | None:
     if account_id == settings.po_demo_legacy_account_id:
         return settings.po_demo_db
     return None
+
+
+def copied_chats(db: Session, account_id: int) -> list[str] | None:
+    """The chats the account's bot copies when it runs on dashboard settings: the channels switched on for it
+    (po_account_channels). None when its bot reports file mode or has never reported (file mode sends no status):
+    callers then fall back to the chats in the bot's own signals_seen."""
+    from ..channels.routes import account_channel_map
+
+    row = db.get(BotStatus, account_id)
+    if row is None or row.source == "file":
+        return None
+    return sorted(account_channel_map(db, account_id))
 
 
 def owner_of(path: str) -> int | None:

@@ -21,6 +21,9 @@ def test_defaults_equal_the_live_demo_bot():
     """The bot today: po_demo defaults plus the live config.json (min entry 70, both caps 100000 = off)."""
     bot = BotSettings().apply(LIVE_CONFIG)
     d = rules.defaults()
+    # flexible expiry: the dashboard default takes each signal's own expiry; a file-mode bot always runs 5 min
+    assert d["expiry_mode"] == "signal" and bot.expiry_mode == "fixed"
+    d = {k: v for k, v in d.items() if k != "expiry_mode"}
     assert d == {"base_stake": 1.0, "expiry_s": 300, "max_level": 7, "min_payout_pct": 60.0,
                  "min_entry_payout_pct": 70.0, "hold_below_pct": 70.0, "hold_max_h": 24.0, "max_ladder_cost": None,
                  "exposure_cap": None, "daily_loss_stop": None, "daily_profit_target": None}
@@ -28,7 +31,7 @@ def test_defaults_equal_the_live_demo_bot():
         (bot.base_stake, bot.max_level, bot.expiry_s, bot.min_payout_pct)
     assert (d["min_entry_payout_pct"], d["hold_below_pct"], d["hold_max_h"] * 3600) == \
         (bot.min_entry_payout_pct, bot.hold_below_pct, bot.hold_max_s)
-    assert rules.validate(d) == {}
+    assert rules.validate(rules.defaults()) == {}
 
 
 @pytest.mark.parametrize("over, key, words", [
@@ -179,15 +182,15 @@ def test_po_config_mapping_round_trip_and_bot_fields():
     assert po["max_ladder_cost"] == po["exposure_cap"] == rules.OFF_VALUE
     assert po["hold_max_s"] == 86400
     back, warnings = rules.from_po_config(po)
-    assert rules.normalize(back) == rules.normalize(vals()) and len(warnings) == 4
+    assert rules.normalize(back) == rules.normalize({**vals(), "expiry_mode": "fixed"}) and len(warnings) == 5
     reads, ignores = rules.bot_reads_today(po)
     assert set(reads) == {"min_entry_payout_pct", "hold_below_pct", "hold_max_s", "max_ladder_cost", "exposure_cap"}
-    assert set(ignores) == {"base_stake", "expiry_s", "max_level", "min_payout_pct"}
+    assert set(ignores) == {"base_stake", "expiry_s", "expiry_mode", "max_level", "min_payout_pct"}
 
 
 def test_from_po_config_uses_the_bots_own_loader():
     v, warnings = rules.from_po_config(LIVE_CONFIG)
-    assert rules.normalize(v) == rules.defaults() and warnings == []
+    assert rules.normalize(v) == {**rules.defaults(), "expiry_mode": "fixed"} and warnings == []
     v, _ = rules.from_po_config({"min_entry_payout_pct": 85, "max_ladder_cost": 300, "exposure_cap": 99999.99,
                                  "hold_below_pct": 75, "hold_max_s": 7200})
     assert (v["min_entry_payout_pct"], v["max_ladder_cost"], v["exposure_cap"], v["hold_below_pct"],

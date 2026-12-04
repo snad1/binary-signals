@@ -19,7 +19,8 @@ CREATE TABLE IF NOT EXISTS ladders(
   id INTEGER PRIMARY KEY AUTOINCREMENT, signal_id INTEGER UNIQUE, chat_id TEXT, channel TEXT,
   asset TEXT, direction TEXT, channel_entry_utc INTEGER, aligned_entry_utc INTEGER, seen_utc REAL,
   status TEXT, final_level INTEGER, pnl REAL DEFAULT 0, payout_pct REAL,
-  created_utc REAL, started_utc REAL, ended_utc REAL, note TEXT, account_id INTEGER NOT NULL DEFAULT {aid});
+  created_utc REAL, started_utc REAL, ended_utc REAL, note TEXT, account_id INTEGER NOT NULL DEFAULT {aid},
+  expiry_s INTEGER, expiry_source TEXT);
 CREATE TABLE IF NOT EXISTS orders(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ladder_id INTEGER NOT NULL, level INTEGER NOT NULL,
   attempt INTEGER NOT NULL DEFAULT 0, stake REAL, payout_pct REAL, request_id TEXT UNIQUE, deal_id TEXT,
@@ -34,6 +35,8 @@ CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 OPEN_ORDER_STATES = ("sending", "open", "unconfirmed")
 ACCOUNT_TABLES = ("signals_seen", "ladders", "orders")
 ACTIVE_LADDER_STATES = ("scheduled", "running")
+# Columns added after the first release, created on open when missing (NULL on older rows = 300 s, "fixed").
+LATE_COLUMNS = (("ladders", "expiry_s", "INTEGER"), ("ladders", "expiry_source", "TEXT"))
 
 
 class ForeignDatabase(Exception):
@@ -58,6 +61,7 @@ class Store:
         self.db.executescript(SCHEMA.format(aid=self.account_id))
         self.migrated = self._migrate()
         self._check_owner()
+        self._add_late_columns()
 
     def _migrate(self):
         """Add account_id to the tables of an older database (rows become this account's) and record the owner in
@@ -79,6 +83,12 @@ class Store:
             self.db.rollback()
             raise
         return missing
+
+    def _add_late_columns(self):
+        for table, col, kind in LATE_COLUMNS:
+            if col not in {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}:
+                self.db.execute(f"ALTER TABLE {table} ADD COLUMN {col} {kind}")
+        self.db.commit()
 
     def _check_owner(self):
         owner = self.db.execute("SELECT v FROM meta WHERE k='account_id'").fetchone()[0]
