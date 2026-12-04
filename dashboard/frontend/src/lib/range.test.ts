@@ -1,9 +1,19 @@
 import { describe, expect, it } from "vitest";
 
-import { localInputToUtc, presetRange, rangeQuery, startOfDayMs, zoneOffsetMs } from "./range";
+import { localInputToUtc, offsetLabel, presetRange, rangeQuery, startOfDayMs, zoneOffsetMs } from "./range";
 
 const iso = (s: string) => Date.parse(s);
 const sec = (s: string) => Date.parse(s) / 1000;
+
+describe("offsetLabel", () => {
+  it("shows the zone's UTC offset, half hours and DST included", () => {
+    expect(offsetLabel("UTC", iso("2026-12-02T10:00:00Z"))).toBe("UTC+00:00");
+    expect(offsetLabel("Africa/Accra", iso("2026-12-02T10:00:00Z"))).toBe("UTC+00:00");
+    expect(offsetLabel("Asia/Kolkata", iso("2026-12-02T10:00:00Z"))).toBe("UTC+05:30");
+    expect(offsetLabel("America/New_York", iso("2026-12-02T10:00:00Z"))).toBe("UTC-05:00");
+    expect(offsetLabel("America/New_York", iso("2026-07-02T10:00:00Z"))).toBe("UTC-04:00");
+  });
+});
 
 describe("zoneOffsetMs", () => {
   it("knows winter and summer offsets", () => {

@@ -85,6 +85,13 @@ Per PO account, all editable (step-up 2FA for REAL):
 - 7.5 Signal learning: which signal features (payout, accuracy claim, asset type, hour, direction) went with
   wins or losses, with sample sizes and confidence, so we can see false positives and negatives.
 - 7.6 Export CSV; the 07:00 Telegram report reads the same numbers.
+- Built (branch feat/dashboard-analytics; Snad stopped the 07:00 report, so this page replaces it): page Analytics
+  with presets and custom from/to (UTC, or the browser zone with its offset), per account plus an all-accounts total,
+  every number of `report.plain()` (tested equal on fixtures and a live copy), balance curve with drawdown, P&L per
+  day, won-at levels, per asset and per channel P&L, skip and stop reasons, first-entry win rate split by payout,
+  hour, weekday, direction, asset class, channel, accuracy claim and lead time (95% intervals, n < 30 flagged), the
+  channels' claims equal to the old appendix scripts, CSV export of ladders and orders, 60 s cache with background
+  refresh. Alerts are left for a later epic.
 
 ## Epic 8: Bot changes to run from the dashboard
 - 8.1 The bot reads accounts, channels and settings from the dashboard DB instead of `config.json`.

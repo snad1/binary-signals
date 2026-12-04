@@ -3,6 +3,8 @@
 !po_demo/*.py
 !recorder/bs/__init__.py
 !recorder/bs/parser.py
+!recorder/bs/claims.py
+!recorder/bs/store.py
 !dashboard/backend/requirements.txt
 !dashboard/backend/alembic.ini
 !dashboard/backend/migrations/**

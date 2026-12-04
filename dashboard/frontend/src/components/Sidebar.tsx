@@ -5,13 +5,25 @@ import { usePathname } from "next/navigation";
 import type { ComponentType, SVGProps } from "react";
 
 import { useMe } from "./AuthGate";
-import { IconCoins, IconHealth, IconList, IconLive, IconOverview, IconShield, IconSignal, IconUsers, IconWallet } from "./icons";
+import {
+  IconChart,
+  IconCoins,
+  IconHealth,
+  IconList,
+  IconLive,
+  IconOverview,
+  IconShield,
+  IconSignal,
+  IconUsers,
+  IconWallet,
+} from "./icons";
 
 type Item = { href: string; label: string; icon: ComponentType<SVGProps<SVGSVGElement>>; owner?: boolean };
 
 const ITEMS: Item[] = [
   { href: "/", label: "Overview", icon: IconOverview },   // per PO account: the owner sees all, a user their own
   { href: "/live", label: "Live", icon: IconLive },   // per PO account, scoped the same way (Epic 8 phase B)
+  { href: "/analytics", label: "Analytics", icon: IconChart },   // Epic 7, scoped like Overview
   { href: "/po-accounts", label: "PO accounts", icon: IconWallet },
   { href: "/money", label: "Money", icon: IconCoins },
   { href: "/channels", label: "Channels", icon: IconSignal },

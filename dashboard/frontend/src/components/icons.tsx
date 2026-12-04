@@ -38,6 +38,14 @@ export function IconHealth(props: IconProps) {
   );
 }
 
+export function IconChart(props: IconProps) {
+  return (
+    <Svg {...props}>
+      <path d="M4 20V10M10 20V4M16 20v-7M22 20H2" />
+    </Svg>
+  );
+}
+
 export function IconLive(props: IconProps) {
   return (
     <Svg {...props}>

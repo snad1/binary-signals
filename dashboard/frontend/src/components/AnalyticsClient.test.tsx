@@ -1,0 +1,232 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+
+import type { Analytics, Claims, Me, PoAccount, RateRow, Summary } from "@/lib/api";
+
+import { AnalyticsClient, analyticsUrl, ClaimsView, FeatureTables } from "./AnalyticsClient";
+import { BalanceChart, Bars, HBars, RateBars } from "./charts";
+
+// a loaded shared test machine can take over a second for the first render
+const WAIT = { timeout: 5000 };
+const fe = { wins: 0, n: 0, rate: null, ci_low: null, ci_high: null, break_even: null, verdict: null };
+
+function summary(pnl: number): Summary {
+  return {
+    range: { start: null, end: null },
+    generated_at: 1800259200,
+    data_as_of: 1800259200,
+    halted: false,
+    balance: { start: 1000, end: 1000 + pnl, pnl, pnl_pct: pnl / 1000 },
+    per_day: [
+      { date: "2027-01-15", ladders: 3, pnl: 2.5 },
+      { date: "2027-01-16", ladders: 2, pnl: -1.0 },
+    ],
+    ladders: { total: 5, finished: 5, won: 5, full_loss: 0, stopped_early: 0, stopped_early_pnl: 0, pnl, by_status: {} },
+    wins_per_level: [
+      { level: 0, label: "direct", count: 3 },
+      { level: 1, label: "MG1", count: 2 },
+    ],
+    per_level: [],
+    deepest: { level: 1, count: 2 },
+    biggest_stake: 2.18,
+    most_in_one_ladder: 3.18,
+    biggest_drop: 1.0,
+    peak_at_risk: 3.18,
+    first_entry: { wins: 3, n: 5, rate: 0.6, ci_low: 0.23, ci_high: 0.88, break_even: 0.54, verdict: "not_significant" },
+    signals: 6,
+    channels: [{ name: "PocketSignals", signals: 6, ladders: 5, finished: 5, won: 5, full_loss: 0, pnl, deepest_level: 1, first_entry: fe, skipped_late: 0, skipped_no_equivalent: 1 }],
+  } as Summary;
+}
+
+function row(key: string, wins: number, n: number, small = n < 30): RateRow {
+  return { key, label: key, wins, n, rate: n ? wins / n : null, ci_low: 0.3, ci_high: 0.7, break_even: 0.54, small };
+}
+
+function analytics(scope: "account" | "all", pnl: number): Analytics {
+  return {
+    scope,
+    account_id: scope === "all" ? null : 7,
+    accounts:
+      scope === "all"
+        ? [
+            { account_id: 7, label: "Alice one", balance: { start: 1000, end: 1001, pnl: 1, pnl_pct: 0.001 }, ladders: 1, finished: 1, won: 1, full_loss: 0, pnl: 1, first_entry: fe },
+            { account_id: 8, label: "Alice two", balance: { start: 500, end: 500.5, pnl: 0.5, pnl_pct: 0.001 }, ladders: 1, finished: 1, won: 1, full_loss: 0, pnl: 0.5, first_entry: fe },
+          ]
+        : null,
+    unavailable: [],
+    tz: "UTC",
+    summary: summary(pnl),
+    balance_curve: [
+      { t: 1, balance: 1000, peak: 1000, drawdown: 0 },
+      { t: 2, balance: 1001, peak: 1001, drawdown: 0 },
+      { t: 3, balance: 1000, peak: 1001, drawdown: 1 },
+    ],
+    skips: [{ reason: "no_equivalent", label: "asset not on Pocket Option", stage: "signal", count: 1 }],
+    stopped: { count: 0, pnl: 0, by_reason: [], ladders: [] },
+    assets: [{ asset: "EURUSD_otc", asset_class: "forex_otc", ladders: 5, finished: 5, won: 5, full_loss: 0, pnl, deepest_level: 1, first_entry: fe, skipped: 0 }],
+    features: [
+      { key: "payout", title: "Payout at entry", rows: [row("85-89%", 20, 40), row("90% and up", 3, 5)] },
+      { key: "hour", title: "Hour of day", rows: [row("08", 3, 5)] },
+    ],
+    first_entries: 45,
+    min_n: 30,
+  };
+}
+
+const claims: Claims = {
+  range: { start: null, end: null },
+  generated_at: 1,
+  data_as_of: 1,
+  payout: 0.85,
+  channels: [
+    {
+      chat_id: "1", label: "Magic Trader", tz: "UTC-3", max_mg: 2, signals: 286, decided: 286, per_day: 20.4, span_days: 14,
+      otc: 0.13, deriv: 0.48, late: 0, first_entry: { wins: 148, n: 286, rate: 0.517, ci_low: 0.46, ci_high: 0.57, break_even: 0.54 },
+      sequences_won: { wins: 261, n: 286, rate: 0.913, ci_low: 0.87, ci_high: 0.94, break_even: 0.903 }, break_even_l7: 0.998,
+      full_loss_l7_units: 427, levels: [{ level: "0", count: 148 }, { level: "G", count: 113 }, { level: "X", count: 3 }],
+      no_result: 3, losses_posted: 22, cancelled: 0, pending: 0, after_first_full_loss: { won: 10, taken: 10 }, posts_results: true,
+      days: [{ day: "2026-12-03", sequence: "0 0 G L" }], yesterday: { day: "2026-12-03", sequence: "0 0 G L" }, report_lines: [],
+    },
+    {
+      chat_id: "2", label: "PocketSignals", tz: "UTC+0", max_mg: 0, signals: 401, decided: 401, per_day: 102.4, span_days: 4,
+      otc: 0.95, deriv: 0.04, late: 0, first_entry: { wins: 0, n: 401, rate: 0, ci_low: 0, ci_high: 0.01, break_even: 0.54 },
+      sequences_won: { wins: 0, n: 401, rate: 0, ci_low: 0, ci_high: 0.01, break_even: 0.54 }, break_even_l7: 0.998,
+      full_loss_l7_units: 427, levels: [{ level: "0", count: 0 }, { level: "X", count: 401 }], no_result: 401, losses_posted: 0,
+      cancelled: 0, pending: 0, after_first_full_loss: { won: 0, taken: 5 }, posts_results: false, days: [],
+      yesterday: { day: "2026-12-03", sequence: null }, report_lines: [],
+    },
+  ],
+};
+
+function account(id: number, label: string): PoAccount {
+  return { id, user_id: 2, user_email: "alice@x.io", label, kind: "demo", enabled: true, has_session: true, session_fingerprint: "ab", session_updated_at: null, endpoints: [], created_at: "2027-01-15T08:00:00Z", last_test: null } as PoAccount;
+}
+
+function json(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
+}
+
+function setup(role: "owner" | "user", accounts: PoAccount[]) {
+  const urls: string[] = [];
+  const me: Me = { id: 2, email: "alice@x.io", role, stage: "full", last_2fa_at: null, recovery_codes_left: 10 };
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(async (url: string) => {
+      urls.push(url);
+      if (url === "/api/auth/me") return json(200, me);
+      if (url === "/api/po-accounts") return json(200, accounts);
+      if (url.startsWith("/api/analytics/claims")) return json(200, claims);
+      if (url.startsWith("/api/analytics")) {
+        const acc = new URL(url, "http://x").searchParams.get("account_id");
+        return json(200, analytics(acc === "all" ? "all" : "account", acc === "all" ? 1.5 : 4.25));
+      }
+      return json(404, { detail: "no", code: "not_found" });
+    }),
+  );
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AnalyticsClient />
+    </QueryClientProvider>,
+  );
+  return urls;
+}
+
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+});
+
+describe("analyticsUrl", () => {
+  it("adds range, account and a non-UTC zone", () => {
+    expect(analyticsUrl("/api/analytics", {}, null)).toBe("/api/analytics");
+    expect(analyticsUrl("/api/analytics", { from: 10, to: 20 }, 7, "UTC")).toBe("/api/analytics?from=10&to=20&account_id=7");
+    expect(analyticsUrl("/api/analytics", { from: 10 }, "all", "Africa/Accra")).toBe(
+      "/api/analytics?from=10&account_id=all&tz=Africa%2FAccra",
+    );
+  });
+});
+
+describe("AnalyticsClient", () => {
+  it("shows the report numbers, charts, export links and claims for the user's account", async () => {
+    const urls = setup("user", [account(7, "Alice one"), account(8, "Alice two")]);
+    expect(await screen.findByText("Balance and drawdown", {}, WAIT)).toBeTruthy();
+    expect(screen.getByText("+$4.25", { selector: "div" })).toBeTruthy();
+    expect(screen.getByTestId("drawdown")).toBeTruthy();
+    expect(screen.getAllByTestId("bar").length).toBe(4); // 2 days + 2 won-at levels
+    const exp = screen.getByText("Export ladders (CSV)") as HTMLAnchorElement;
+    expect(exp.getAttribute("href")).toMatch(/^\/api\/analytics\/export\/ladders\.csv\?from=\d+(\.\d+)?&account_id=7$/);
+    expect(await screen.findByText("Channels' own claims (paper, unverified)", {}, WAIT)).toBeTruthy();
+    expect(urls.some((u) => u.startsWith("/api/analytics?") && u.includes("account_id=7"))).toBe(true);
+  });
+
+  it("offers the all-accounts total and shows one row per account", async () => {
+    const urls = setup("user", [account(7, "Alice one"), account(8, "Alice two")]);
+    const picker = (await screen.findByLabelText("Account", {}, WAIT)) as HTMLSelectElement;
+    expect([...picker.options].map((o) => o.textContent)).toEqual(["Alice one (DEMO)", "Alice two (DEMO)", "All accounts (total)"]);
+    fireEvent.change(picker, { target: { value: "all" } });
+    expect(await screen.findByText("Per account", {}, WAIT)).toBeTruthy();
+    expect(screen.getByText("Alice two")).toBeTruthy();
+    expect(urls.some((u) => u.includes("account_id=all"))).toBe(true);
+  });
+
+  it("a user with one account gets no total option", async () => {
+    setup("user", [account(7, "Alice one")]);
+    const picker = (await screen.findByLabelText("Account", {}, WAIT)) as HTMLSelectElement;
+    expect([...picker.options].map((o) => o.value)).toEqual(["7"]);
+  });
+
+  it("the range picker sends the custom from/to and the zone", async () => {
+    const urls = setup("user", [account(7, "Alice one")]);
+    await screen.findByText("Balance and drawdown", {}, WAIT);
+    fireEvent.click(screen.getByRole("button", { name: "Custom" }));
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "2027-01-15T07:30" } });
+    fireEvent.change(screen.getByLabelText("To"), { target: { value: "2027-01-16T07:30" } });
+    const from = Date.parse("2027-01-15T07:30:00Z") / 1000;
+    await waitFor(() => expect(urls.some((u) => u.includes(`from=${from}&to=${from + 86400}`))).toBe(true), WAIT);
+  });
+});
+
+describe("FeatureTables", () => {
+  it("lists every split with n, interval and break-even, and tags the small ones", () => {
+    render(<FeatureTables tables={analytics("account", 1).features} minN={30} total={45} />);
+    const table = screen.getByRole("table", { name: "Payout at entry" });
+    const rows = within(table).getAllByRole("row");
+    expect(rows.length).toBe(3);
+    expect(within(rows[1]).getByText("50%")).toBeTruthy();
+    expect(within(rows[1]).getByText("30%-70%")).toBeTruthy();
+    expect(within(rows[1]).queryByText("too small")).toBeNull();
+    expect(within(rows[2]).getByText("too small")).toBeTruthy();
+    expect(screen.getByText(/fewer than 30 entries are greyed/)).toBeTruthy();
+  });
+});
+
+describe("ClaimsView", () => {
+  it("shows the claimed rates, levels and per-day sequences, and flags a source that never posts results", () => {
+    render(<ClaimsView data={claims} />);
+    expect(screen.getByText(/First entry right \(claimed\): 51\.7% of 286/)).toBeTruthy();
+    expect(screen.getByText("G: 113")).toBeTruthy();
+    expect(screen.getByText("2026-12-03: 0 0 G L")).toBeTruthy();
+    expect(screen.getByText(/never posts results/)).toBeTruthy();
+  });
+});
+
+describe("charts", () => {
+  it("render with data and say so when empty", () => {
+    render(
+      <>
+        <BalanceChart points={[{ t: 1, balance: 10, peak: 10 }, { t: 2, balance: 8, peak: 10 }]} label="curve" />
+        <Bars bars={[{ label: "a", value: 2 }, { label: "b", value: -1 }]} label="bars" />
+        <HBars bars={[{ label: "EURUSD_otc", value: -3 }]} label="assets" />
+        <RateBars rows={[row("08", 1, 2)]} label="rates" />
+      </>,
+    );
+    expect(screen.getByRole("img", { name: "curve" })).toBeTruthy();
+    expect(screen.getAllByTestId("bar").length).toBe(2);
+    expect(screen.getByText("-$3.00")).toBeTruthy();
+    expect(screen.getByTestId("rate").className).toContain("opacity-50");
+    cleanup();
+    render(<BalanceChart points={[]} label="none" />);
+    expect(screen.getByText(/Not enough settled orders/)).toBeTruthy();
+  });
+});

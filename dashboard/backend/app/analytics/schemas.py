@@ -1,0 +1,162 @@
+"""Response models of /api/analytics (B-FA-07)."""
+from pydantic import BaseModel
+
+from ..schemas import Balance, FirstEntry, Range, Summary
+
+
+class CurvePoint(BaseModel):
+    t: float | None
+    balance: float
+    peak: float
+    drawdown: float
+
+
+class SkipRow(BaseModel):
+    reason: str
+    label: str
+    stage: str
+    count: int
+
+
+class StopReason(BaseModel):
+    reason: str
+    label: str
+    count: int
+
+
+class StoppedLadder(BaseModel):
+    ladder_id: int
+    account_id: int | None
+    time: float | None
+    asset: str | None
+    channel: str | None
+    status: str
+    level: int | None
+    pnl: float
+    note: str | None
+
+
+class Stopped(BaseModel):
+    count: int
+    pnl: float
+    by_reason: list[StopReason]
+    ladders: list[StoppedLadder]
+
+
+class AssetRow(BaseModel):
+    asset: str
+    asset_class: str
+    ladders: int
+    finished: int
+    won: int
+    full_loss: int
+    pnl: float
+    deepest_level: int | None
+    first_entry: FirstEntry
+    skipped: int
+
+
+class RateRow(BaseModel):
+    key: str
+    label: str
+    wins: int
+    n: int
+    rate: float | None
+    ci_low: float | None
+    ci_high: float | None
+    break_even: float | None
+    small: bool
+
+
+class FeatureTable(BaseModel):
+    key: str
+    title: str
+    rows: list[RateRow]
+
+
+class AccountRow(BaseModel):
+    account_id: int
+    label: str | None = None
+    balance: Balance
+    ladders: int
+    finished: int
+    won: int
+    full_loss: int
+    pnl: float
+    first_entry: FirstEntry
+
+
+class Analytics(BaseModel):
+    scope: str
+    account_id: int | None
+    accounts: list[AccountRow] | None = None
+    unavailable: list[int] = []
+    tz: str
+    summary: Summary
+    balance_curve: list[CurvePoint]
+    skips: list[SkipRow]
+    stopped: Stopped
+    assets: list[AssetRow]
+    features: list[FeatureTable]
+    first_entries: int
+    min_n: int
+
+
+class LevelCount(BaseModel):
+    level: str
+    count: int
+
+
+class ClaimRate(BaseModel):
+    wins: int
+    n: int
+    rate: float | None
+    ci_low: float | None
+    ci_high: float | None
+    break_even: float
+
+
+class AfterLoss(BaseModel):
+    won: int
+    taken: int
+
+
+class DaySequence(BaseModel):
+    day: str
+    sequence: str | None
+
+
+class ClaimsChannel(BaseModel):
+    chat_id: str
+    label: str
+    tz: str
+    max_mg: int
+    signals: int
+    decided: int
+    per_day: float
+    span_days: float
+    otc: float
+    deriv: float
+    late: float
+    first_entry: ClaimRate
+    sequences_won: ClaimRate
+    break_even_l7: float
+    full_loss_l7_units: float
+    levels: list[LevelCount]
+    no_result: int
+    losses_posted: int
+    cancelled: int
+    pending: int
+    after_first_full_loss: AfterLoss
+    posts_results: bool
+    days: list[DaySequence]
+    yesterday: DaySequence
+    report_lines: list[str]
+
+
+class Claims(BaseModel):
+    range: Range
+    generated_at: float
+    data_as_of: float | None = None
+    payout: float
+    channels: list[ClaimsChannel]

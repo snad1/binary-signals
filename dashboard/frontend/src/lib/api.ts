@@ -582,3 +582,125 @@ export interface ControlVersion {
   created_by: string | null;
   applied_at: string | null;
 }
+
+/** One split of the first-entry win rate (Epic 7.5): no verdict, `small` when n is under the minimum. */
+export interface RateRow {
+  key: string;
+  label: string;
+  wins: number;
+  n: number;
+  rate: number | null;
+  ci_low: number | null;
+  ci_high: number | null;
+  break_even: number | null;
+  small: boolean;
+}
+
+export interface FeatureTable {
+  key: string;
+  title: string;
+  rows: RateRow[];
+}
+
+export interface AssetRow {
+  asset: string;
+  asset_class: string;
+  ladders: number;
+  finished: number;
+  won: number;
+  full_loss: number;
+  pnl: number;
+  deepest_level: number | null;
+  first_entry: FirstEntry;
+  skipped: number;
+}
+
+export interface AnalyticsAccountRow {
+  account_id: number;
+  label: string | null;
+  balance: Summary["balance"];
+  ladders: number;
+  finished: number;
+  won: number;
+  full_loss: number;
+  pnl: number;
+  first_entry: FirstEntry;
+}
+
+/** /api/analytics (Epic 7): the 07:00 report's numbers plus charts data, per asset, skips and feature splits. */
+export interface Analytics {
+  scope: "account" | "all";
+  account_id: number | null;
+  accounts: AnalyticsAccountRow[] | null;
+  unavailable: number[];
+  tz: string;
+  summary: Summary;
+  balance_curve: { t: number | null; balance: number; peak: number; drawdown: number }[];
+  skips: { reason: string; label: string; stage: "signal" | "ladder"; count: number }[];
+  stopped: {
+    count: number;
+    pnl: number;
+    by_reason: { reason: string; label: string; count: number }[];
+    ladders: {
+      ladder_id: number;
+      account_id: number | null;
+      time: number | null;
+      asset: string | null;
+      channel: string | null;
+      status: string;
+      level: number | null;
+      pnl: number;
+      note: string | null;
+    }[];
+  };
+  assets: AssetRow[];
+  features: FeatureTable[];
+  first_entries: number;
+  min_n: number;
+}
+
+export interface ClaimRate {
+  wins: number;
+  n: number;
+  rate: number | null;
+  ci_low: number | null;
+  ci_high: number | null;
+  break_even: number;
+}
+
+export interface ClaimsChannel {
+  chat_id: string;
+  label: string;
+  tz: string;
+  max_mg: number;
+  signals: number;
+  decided: number;
+  per_day: number;
+  span_days: number;
+  otc: number;
+  deriv: number;
+  late: number;
+  first_entry: ClaimRate;
+  sequences_won: ClaimRate;
+  break_even_l7: number;
+  full_loss_l7_units: number;
+  levels: { level: string; count: number }[];
+  no_result: number;
+  losses_posted: number;
+  cancelled: number;
+  pending: number;
+  after_first_full_loss: { won: number; taken: number };
+  posts_results: boolean;
+  days: { day: string; sequence: string | null }[];
+  yesterday: { day: string; sequence: string | null };
+  report_lines: string[];
+}
+
+/** /api/analytics/claims: the channels' own claimed results (paper, unverified). */
+export interface Claims {
+  range: { start: number | null; end: number | null };
+  generated_at: number;
+  data_as_of: number | null;
+  payout: number;
+  channels: ClaimsChannel[];
+}

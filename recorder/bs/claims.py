@@ -100,16 +100,22 @@ def pick_channels(con, cfg, want=None):
     return out
 
 
-def load(con, chat_id, chan, days, now=None):
-    """-> (sequences, info). sequence = dict(entry, day, level, asset, otc, mappable, late)."""
+def load(con, chat_id, chan, days, now=None, until=None, since=None):
+    """-> (sequences, info). sequence = dict(entry, day, level, asset, otc, mappable, late).
+    `since`/`until` (epochs, until exclusive) set the window instead of the last `days` up to now; the dashboard
+    uses them for its date ranges."""
     now = int(now or time.time())
-    since = now - days * 86400
+    since = now - days * 86400 if since is None else since
     off = _tz_offset_s(chan.get("tz", "UTC+0"), {}) or 0
     max_mg = int(chan.get("max_mg", 3))
     exp = int(chan.get("expiry_s", 300))
-    rows = con.execute("SELECT s.*, m.date_utc AS posted FROM signals s LEFT JOIN messages m ON m.id=s.message_id "
-                       "WHERE s.chat_id=? AND s.entry_utc>=? ORDER BY s.entry_utc, s.msg_id, s.idx",
-                       (str(chat_id), since)).fetchall()
+    sql = ("SELECT s.*, m.date_utc AS posted FROM signals s LEFT JOIN messages m ON m.id=s.message_id "
+           "WHERE s.chat_id=? AND s.entry_utc>=?")
+    args = [str(chat_id), since]
+    if until is not None:
+        sql += " AND s.entry_utc<?"
+        args.append(until)
+    rows = con.execute(sql + " ORDER BY s.entry_utc, s.msg_id, s.idx", args).fetchall()
     seqs, pending = [], 0
     for r in rows:
         r = dict(r)
@@ -127,7 +133,8 @@ def load(con, chat_id, chan, days, now=None):
             "late": "posted_after_entry" in flags, "msg_id": r["msg_id"],
         })
     first = con.execute("SELECT MIN(date_utc) FROM messages WHERE chat_id=?", (str(chat_id),)).fetchone()[0]
-    span = (now - max(since, first or now)) / 86400.0
+    end = now if until is None else min(now, until)
+    span = (end - max(since, first or now)) / 86400.0
     return seqs, {"pending": pending, "span_days": max(span, 1e-9), "max_mg": max_mg, "off": off}
 
 

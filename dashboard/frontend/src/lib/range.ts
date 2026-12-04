@@ -112,3 +112,12 @@ export function rangeQuery(r: UtcRange): string {
 export function browserTimeZone(): string {
   return Intl.DateTimeFormat().resolvedOptions().timeZone || "UTC";
 }
+
+/** "UTC+00:00", "UTC+05:30", "UTC-04:00": the zone's offset at `atMs`, for labels next to the zone name. */
+export function offsetLabel(tz: string, atMs: number): string {
+  const min = Math.round(zoneOffsetMs(tz, atMs) / 60_000);
+  const abs = Math.abs(min);
+  const hh = String(Math.floor(abs / 60)).padStart(2, "0");
+  const mm = String(abs % 60).padStart(2, "0");
+  return `UTC${min < 0 ? "-" : "+"}${hh}:${mm}`;
+}

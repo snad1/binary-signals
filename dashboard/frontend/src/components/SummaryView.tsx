@@ -18,8 +18,9 @@ const th = "px-3 py-2 text-left text-p2 font-semibold uppercase tracking-wide te
 const td = "px-3 py-2 text-p1";
 const num = `${td} text-right tabular-nums`;
 
-/** The numbers of /api/summary as cards and tables, with the 07:00 report's wording. */
-export function SummaryView({ data, tz }: { data: Summary; tz: string }) {
+/** The numbers of /api/summary as cards and tables, with the 07:00 report's wording. `dayZone` names the zone the
+ *  per-day rows were cut in (the Overview's summary is always UTC; Analytics can use the browser zone). */
+export function SummaryView({ data, tz, dayZone = "UTC" }: { data: Summary; tz: string; dayZone?: string }) {
   const { balance, ladders, first_entry: fe } = data;
   const verdict = fe.verdict ? VERDICT[fe.verdict] : null;
   return (
@@ -83,7 +84,7 @@ export function SummaryView({ data, tz }: { data: Summary; tz: string }) {
           )}
         </Panel>
         <div className="xl:col-span-2">
-          <Panel title="Per day (UTC)">
+          <Panel title={`Per day (${dayZone})`}>
             {data.per_day.length ? (
               <table className="w-full">
                 <thead>

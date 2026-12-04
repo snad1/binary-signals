@@ -1,0 +1,465 @@
+"use client";
+
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useState, useSyncExternalStore } from "react";
+
+import type { Analytics, AssetRow, Claims, ClaimsChannel, FeatureTable, PoAccount } from "@/lib/api";
+import { ApiError, getJson } from "@/lib/api";
+import { dateTime, level, money, pct, signedMoney } from "@/lib/format";
+import { browserTimeZone, offsetLabel, presetRange, rangeQuery, type UtcRange } from "@/lib/range";
+
+import { useMe } from "./AuthGate";
+import { BalanceChart, Bars, HBars, RateBars } from "./charts";
+import { RangePicker, type RangeState, useMinuteClock } from "./RangePicker";
+import { SummaryView } from "./SummaryView";
+import { Panel, Tag } from "./ui";
+
+const noop = () => () => {};
+export const NO_ACCOUNTS = "Add a Pocket Option account to see its bot figures here.";
+export type AccountChoice = number | "all" | null;
+
+const th = "px-3 py-2 text-left text-p2 font-semibold uppercase tracking-wide text-muted";
+const td = "px-3 py-2 text-p1";
+const num = `${td} text-right tabular-nums`;
+const pnlCls = (x: number) => (x < 0 ? "text-danger" : x > 0 ? "text-success" : "");
+
+/** API URL with the range, the account (a number or "all") and, when not UTC, the time zone. */
+export function analyticsUrl(path: string, r: UtcRange, account: AccountChoice, tz?: string): string {
+  const q = new URLSearchParams(rangeQuery(r).replace(/^\?/, ""));
+  if (account !== null) q.set("account_id", String(account));
+  if (tz && tz !== "UTC") q.set("tz", tz);
+  const s = q.toString();
+  return s ? `${path}?${s}` : path;
+}
+
+function errorText(err: unknown): string {
+  if (err instanceof ApiError && err.status === 403) return NO_ACCOUNTS;
+  if (err instanceof ApiError && err.status === 422) return "Check the dates: From must be before To.";
+  if (err instanceof ApiError && err.status === 503) return "The data is not readable right now. See Health.";
+  return "Could not load the numbers. See Health for what is down.";
+}
+
+function interval(lo: number | null, hi: number | null): string {
+  return lo === null || hi === null ? "-" : `${pct(lo)}-${pct(hi)}`;
+}
+
+/** Analytics: every number of the retired 07:00 report for any range, per account (the owner also an
+ *  all-accounts total), with charts, per-asset rows, skip reasons, signal features against outcome, CSV export and
+ *  the channels' own claims. */
+export function AnalyticsClient() {
+  const me = useMe();
+  const isOwner = me.data?.role === "owner";
+  const localTz = useSyncExternalStore(noop, browserTimeZone, () => "UTC");
+  const [range, setRange] = useState<Omit<RangeState, "tz"> & { tz: string | null }>({
+    preset: "7d",
+    tz: "UTC",
+    customFrom: "",
+    customTo: "",
+  });
+  const [account, setAccount] = useState<AccountChoice>(null);
+  const tz = range.tz ?? localTz;
+
+  const accounts = useQuery({
+    queryKey: ["analytics-accounts"],
+    queryFn: ({ signal }) => getJson<PoAccount[]>("/api/po-accounts", signal),
+    enabled: Boolean(me.data),
+  });
+  const list = accounts.data ?? [];
+  const canTotal = isOwner || list.length > 1;
+  const chosen: AccountChoice =
+    account === "all" && canTotal ? "all" : (list.find((a) => a.id === account)?.id ?? list[0]?.id ?? null);
+  const nowMs = useMinuteClock();
+  const utc = (at: number) => presetRange(range.preset, at, tz, { from: range.customFrom, to: range.customTo });
+
+  const data = useQuery({
+    queryKey: ["analytics", chosen, range.preset, tz, range.customFrom, range.customTo],
+    queryFn: ({ signal }) => getJson<Analytics>(analyticsUrl("/api/analytics", utc(Date.now()), chosen, tz), signal),
+    refetchInterval: 60_000,
+    placeholderData: keepPreviousData,
+    enabled: accounts.isSuccess && (chosen !== null || isOwner),
+  });
+  const claims = useQuery({
+    queryKey: ["analytics-claims", range.preset, tz, range.customFrom, range.customTo],
+    queryFn: ({ signal }) => getJson<Claims>(analyticsUrl("/api/analytics/claims", utc(Date.now()), null), signal),
+    refetchInterval: 60_000,
+    placeholderData: keepPreviousData,
+    enabled: Boolean(me.data),
+  });
+
+  if (accounts.isSuccess && list.length === 0 && !isOwner)
+    return (
+      <div role="alert" className="rounded-md border border-warning-strong bg-warning-bg px-4 py-3 text-p1 text-warning">
+        {NO_ACCOUNTS}
+      </div>
+    );
+
+  const exportHref = (kind: "ladders" | "orders") =>
+    analyticsUrl(`/api/analytics/export/${kind}.csv`, utc(nowMs), chosen);
+
+  return (
+    <div className="flex flex-col gap-5">
+      <div className="flex flex-wrap items-end gap-4">
+        {list.length ? (
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="analytics-account" className="text-p3 text-fg">
+              Account
+            </label>
+            <select
+              id="analytics-account"
+              value={chosen ?? ""}
+              onChange={(e) => setAccount(e.target.value === "all" ? "all" : Number(e.target.value))}
+              className="h-11 w-fit min-w-64 rounded-md border border-border bg-sunken px-3 text-p1 text-fg"
+            >
+              {list.map((a) => (
+                <option key={a.id} value={a.id}>
+                  {`${a.label} (${a.kind.toUpperCase()}${isOwner ? `, ${a.user_email}` : ""})`}
+                </option>
+              ))}
+              {canTotal ? <option value="all">All accounts (total)</option> : null}
+            </select>
+          </div>
+        ) : null}
+        <div className="flex gap-3 text-p1">
+          <a className="text-primary-3 underline-offset-2 hover:underline" href={exportHref("ladders")} download>
+            Export ladders (CSV)
+          </a>
+          <a className="text-primary-3 underline-offset-2 hover:underline" href={exportHref("orders")} download>
+            Export orders (CSV)
+          </a>
+        </div>
+      </div>
+      <RangePicker value={{ ...range, tz }} localTz={localTz} onChange={(next) => setRange(next)} />
+      <p className="text-p2 text-muted">
+        Times and days in {tz === "UTC" ? "UTC" : `${tz} (${offsetLabel(tz, nowMs)})`}. The 07:00 report used UTC.
+      </p>
+      {data.isError ? (
+        <div role="alert" className="rounded-md border border-danger-strong bg-danger-bg px-4 py-3 text-p1 text-danger">
+          {errorText(data.error)}
+        </div>
+      ) : null}
+      {data.data ? (
+        <div className={data.isFetching ? "opacity-80 transition-opacity" : undefined}>
+          <AnalyticsView data={data.data} tz={tz} />
+        </div>
+      ) : data.isPending && data.fetchStatus !== "idle" ? (
+        <p className="rounded-md border border-border-subtle bg-surface p-4 text-p1 text-muted">Loading the numbers</p>
+      ) : null}
+      {claims.data ? <ClaimsView data={claims.data} /> : null}
+      {claims.isError ? (
+        <p className="text-p1 text-muted">The channels&apos; claims could not be loaded. See Health.</p>
+      ) : null}
+    </div>
+  );
+}
+
+function topBottom(assets: AssetRow[], n = 10): AssetRow[] {
+  if (assets.length <= 2 * n) return assets;
+  return [...assets.slice(0, n), ...assets.slice(-n)];
+}
+
+/** Everything /api/analytics returns, as cards, charts and tables. */
+export function AnalyticsView({ data, tz }: { data: Analytics; tz: string }) {
+  const s = data.summary;
+  const payout = data.features.find((f) => f.key === "payout")?.rows ?? [];
+  const hours = data.features.find((f) => f.key === "hour")?.rows ?? [];
+  return (
+    <div className="flex flex-col gap-5">
+      {data.unavailable.length ? (
+        <div role="alert" className="rounded-md border border-warning-strong bg-warning-bg px-4 py-3 text-p1 text-warning">
+          {`Not readable right now, left out of the total: account ${data.unavailable.join(", ")}.`}
+        </div>
+      ) : null}
+      {data.accounts ? <AccountsTable data={data} /> : null}
+      <SummaryView data={s} tz={tz} dayZone={data.tz} />
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <Panel title="Balance and drawdown">
+          <BalanceChart
+            points={data.balance_curve}
+            label={`Balance after each settled order; red = drop from the high (biggest ${money(s.biggest_drop)})`}
+          />
+        </Panel>
+        <Panel title={`P&L per day (${data.tz})`}>
+          <Bars
+            label="Profit or loss of the ladders that started that day"
+            bars={s.per_day.map((d) => ({ label: d.date.slice(5), value: d.pnl, hint: `${d.ladders} ladders` }))}
+          />
+        </Panel>
+        <Panel title="Won at level">
+          <Bars
+            label="Won ladders by the level that won (direct = first entry)"
+            signed={false}
+            format={(v) => String(v)}
+            bars={s.wins_per_level.map((w) => ({ label: w.label, value: w.count }))}
+          />
+        </Panel>
+        <Panel title="P&L by channel">
+          <HBars label="Profit or loss per source" bars={s.channels.map((c) => ({ label: c.name, value: c.pnl }))} />
+        </Panel>
+        <Panel title="First entry right, by payout">
+          <RateBars rows={payout} label="Bar = win rate, line = 95% interval, yellow tick = break-even at that payout" />
+        </Panel>
+        <Panel title={`First entry right, by hour (${data.tz})`}>
+          <RateBars rows={hours} label={`Greyed = fewer than ${data.min_n} first entries`} />
+        </Panel>
+      </div>
+
+      <Panel title="P&L by asset (best and worst 10)">
+        <HBars label="Profit or loss per Pocket Option asset" bars={topBottom(data.assets).map((a) => ({ label: a.asset, value: a.pnl }))} />
+      </Panel>
+
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        <SkipsPanel data={data} />
+        <StoppedPanel data={data} tz={tz} />
+      </div>
+
+      <AssetsTable assets={data.assets} />
+      <FeatureTables tables={data.features} minN={data.min_n} total={data.first_entries} />
+    </div>
+  );
+}
+
+function AccountsTable({ data }: { data: Analytics }) {
+  return (
+    <Panel title="Per account">
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[640px]">
+          <thead>
+            <tr className="border-b border-border-subtle">
+              <th className={th}>Account</th>
+              <th className={`${th} text-right`}>Balance</th>
+              <th className={`${th} text-right`}>P&amp;L</th>
+              <th className={`${th} text-right`}>Finished</th>
+              <th className={`${th} text-right`}>Won</th>
+              <th className={`${th} text-right`}>Lost all</th>
+              <th className={`${th} text-right`}>First entry</th>
+            </tr>
+          </thead>
+          <tbody>
+            {(data.accounts ?? []).map((a) => (
+              <tr key={a.account_id} className="border-b border-border-subtle last:border-0">
+                <td className={`${td} font-semibold`}>{a.label ?? `Account ${a.account_id}`}</td>
+                <td className={num}>
+                  {money(a.balance.start)} to {money(a.balance.end)}
+                </td>
+                <td className={`${num} ${pnlCls(a.balance.pnl)}`}>{signedMoney(a.balance.pnl)}</td>
+                <td className={num}>{a.finished}</td>
+                <td className={num}>{a.won}</td>
+                <td className={num}>{a.full_loss}</td>
+                <td className={num}>{a.first_entry.n ? `${pct(a.first_entry.rate)} of ${a.first_entry.n}` : "-"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
+  );
+}
+
+function SkipsPanel({ data }: { data: Analytics }) {
+  return (
+    <Panel title="Signals not traded, by reason">
+      {data.skips.length ? (
+        <table className="w-full">
+          <tbody>
+            {data.skips.map((k) => (
+              <tr key={`${k.stage}-${k.reason}`} className="border-b border-border-subtle last:border-0">
+                <td className={td}>{k.label}</td>
+                <td className={`${td} text-muted`}>{k.stage === "signal" ? "signal" : "ladder not started"}</td>
+                <td className={num}>{k.count}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : (
+        <p className="text-p1 text-muted">Every signal in this range was traded.</p>
+      )}
+    </Panel>
+  );
+}
+
+function StoppedPanel({ data, tz }: { data: Analytics; tz: string }) {
+  const st = data.stopped;
+  return (
+    <Panel title={`Stopped early: ${st.count} (${signedMoney(st.pnl)})`}>
+      {st.count ? (
+        <div className="flex flex-col gap-3">
+          <div className="flex flex-wrap gap-2">
+            {st.by_reason.map((r) => (
+              <Tag key={r.reason} tone="warning">
+                {r.label}: {r.count}
+              </Tag>
+            ))}
+          </div>
+          <div className="max-h-64 overflow-y-auto">
+            <table className="w-full">
+              <tbody>
+                {st.ladders.map((x) => (
+                  <tr key={`${x.account_id}-${x.ladder_id}`} className="border-b border-border-subtle last:border-0">
+                    <td className={td}>{dateTime(x.time, tz)}</td>
+                    <td className={td}>{x.asset}</td>
+                    <td className={`${td} text-muted`}>{x.note ?? x.status}</td>
+                    <td className={`${num} ${pnlCls(x.pnl)}`}>{signedMoney(x.pnl)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      ) : (
+        <p className="text-p1 text-muted">No ladder was cut short in this range.</p>
+      )}
+    </Panel>
+  );
+}
+
+function AssetsTable({ assets }: { assets: AssetRow[] }) {
+  return (
+    <Panel title="Per asset">
+      {assets.length ? (
+        <div className="max-h-[28rem] overflow-auto">
+          <table className="w-full min-w-[760px]">
+            <thead className="sticky top-0 bg-surface">
+              <tr className="border-b border-border-subtle">
+                <th className={th}>Asset</th>
+                <th className={th}>Class</th>
+                <th className={`${th} text-right`}>Ladders</th>
+                <th className={`${th} text-right`}>Won</th>
+                <th className={`${th} text-right`}>Lost all</th>
+                <th className={`${th} text-right`}>P&amp;L</th>
+                <th className={`${th} text-right`}>Deepest</th>
+                <th className={`${th} text-right`}>First entry</th>
+                <th className={`${th} text-right`}>Skipped</th>
+              </tr>
+            </thead>
+            <tbody>
+              {assets.map((a) => (
+                <tr key={a.asset} className="border-b border-border-subtle last:border-0">
+                  <td className={`${td} font-semibold`}>{a.asset}</td>
+                  <td className={`${td} text-muted`}>{a.asset_class.replace("_", " ")}</td>
+                  <td className={num}>{a.ladders}</td>
+                  <td className={num}>{a.won}</td>
+                  <td className={num}>{a.full_loss}</td>
+                  <td className={`${num} ${pnlCls(a.pnl)}`}>{signedMoney(a.pnl)}</td>
+                  <td className={num}>{level(a.deepest_level)}</td>
+                  <td className={num}>{a.first_entry.n ? `${pct(a.first_entry.rate)} of ${a.first_entry.n}` : "-"}</td>
+                  <td className={num}>{a.skipped}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="text-p1 text-muted">No assets in this range.</p>
+      )}
+    </Panel>
+  );
+}
+
+/** First-entry win rate split by signal features, each row with n, a 95% interval and the break-even at that
+ *  row's payout. Rows under the minimum sample are greyed and tagged; no verdicts are drawn. */
+export function FeatureTables({ tables, minN, total }: { tables: FeatureTable[]; minN: number; total: number }) {
+  return (
+    <Panel title={`Signal features vs outcome (${total} first entries)`}>
+      <p className="mb-3 text-p2 text-muted">
+        {`Win rate of the first order of each ladder, split by one feature at a time. Rows with fewer than ${minN} entries are greyed: too small to read anything into. The numbers are shown as they are; overlapping intervals mean the data cannot tell the splits apart.`}
+      </p>
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
+        {tables.map((t) => (
+          <div key={t.key} className="overflow-x-auto">
+            <h3 className="mb-1 text-p1 font-semibold">{t.title}</h3>
+            <table className="w-full min-w-[420px]" aria-label={t.title}>
+              <thead>
+                <tr className="border-b border-border-subtle">
+                  <th className={th}>Split</th>
+                  <th className={`${th} text-right`}>n</th>
+                  <th className={`${th} text-right`}>Win rate</th>
+                  <th className={`${th} text-right`}>95% interval</th>
+                  <th className={`${th} text-right`}>Break-even</th>
+                </tr>
+              </thead>
+              <tbody>
+                {t.rows.map((r) => (
+                  <tr key={r.key} className={`border-b border-border-subtle last:border-0 ${r.small ? "text-subtle" : ""}`}>
+                    <td className={td}>
+                      {r.label} {r.small ? <Tag>too small</Tag> : null}
+                    </td>
+                    <td className={num}>{r.n}</td>
+                    <td className={num}>{pct(r.rate)}</td>
+                    <td className={num}>{interval(r.ci_low, r.ci_high)}</td>
+                    <td className={num}>{pct(r.break_even)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ))}
+      </div>
+    </Panel>
+  );
+}
+
+function ClaimCard({ c }: { c: ClaimsChannel }) {
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-border-subtle bg-sunken p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="text-p3 font-semibold">{c.label}</h3>
+        <span className="text-p2 text-muted">
+          {`${c.signals} signals, ${c.per_day.toFixed(1)}/day | OTC ${pct(c.otc)} | Deriv ${pct(c.deriv)}${c.late >= 0.05 ? ` | late ${pct(c.late)}` : ""}`}
+        </span>
+      </div>
+      {!c.posts_results && c.decided ? (
+        <p className="text-p2 text-warning">This source never posts results, so every signal counts as no result (X).</p>
+      ) : null}
+      {c.decided ? (
+        <>
+          <p className="text-p1">
+            {`First entry right (claimed): ${pct(c.first_entry.rate, 1)} of ${c.first_entry.n} (95% ${interval(c.first_entry.ci_low, c.first_entry.ci_high)}), break-even ${pct(c.first_entry.break_even, 1)}`}
+          </p>
+          <p className="text-p1">
+            {`Sequences won: ${pct(c.sequences_won.rate, 1)} vs ${pct(c.sequences_won.break_even, 1)} needed at its ${c.max_mg} levels (${pct(c.break_even_l7, 1)} at 7 levels, a full 7-level loss costs ${c.full_loss_l7_units.toFixed(0)} units) | no result posted ${c.no_result} | after the day's first full loss, next: ${c.after_first_full_loss.won}/${c.after_first_full_loss.taken}`}
+          </p>
+          <div className="flex flex-wrap gap-1.5" aria-label={`${c.label} levels`}>
+            {c.levels.map((l) => (
+              <Tag key={l.level} tone={l.level === "0" ? "success" : l.level === "X" || l.level === "L" ? "danger" : "primary"}>
+                {l.level}: {l.count}
+              </Tag>
+            ))}
+          </div>
+          <details>
+            <summary className="cursor-pointer text-p2 text-muted">As posted, per day ({c.tz})</summary>
+            <ul className="mt-1 flex flex-col gap-0.5 font-mono text-p2">
+              {c.days.map((d) => (
+                <li key={d.day}>
+                  {d.day}: {d.sequence}
+                </li>
+              ))}
+            </ul>
+          </details>
+        </>
+      ) : (
+        <p className="text-p1 text-muted">No finished signals in this range.</p>
+      )}
+    </div>
+  );
+}
+
+/** The channels' own claimed results (the old 07:00 appendix), clearly marked as unverified paper numbers. */
+export function ClaimsView({ data }: { data: Claims }) {
+  return (
+    <Panel title="Channels' own claims (paper, unverified)">
+      <p className="mb-3 text-p2 text-muted">
+        {`What each channel itself posted as results, counted the way the 07:00 report did: 0 = direct win, 1-3 = won at that Martingale level, G = won at an unstated gale, L = loss posted, X = no result posted (counted as a full loss), C = cancelled. Mostly broker OTC prices that nobody outside can check; stakes in units at ${pct(data.payout)} payout.`}
+      </p>
+      {data.channels.length ? (
+        <div className="grid grid-cols-1 gap-3 xl:grid-cols-2">
+          {data.channels.map((c) => (
+            <ClaimCard key={c.chat_id} c={c} />
+          ))}
+        </div>
+      ) : (
+        <p className="text-p1 text-muted">No recorded channels yet.</p>
+      )}
+    </Panel>
+  );
+}

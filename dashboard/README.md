@@ -1,8 +1,8 @@
 # binary-signals dashboard
 
 Web dashboard for the Pocket Option DEMO bot and the signal recorder. Epics 1 (foundations), 2 (users, login,
-2FA), 3 (Pocket Option accounts), 4 (channels), 5 (money settings), 6 (live view) and 8 phase A (the demo bot reads
-its settings and controls from here) of
+2FA), 3 (Pocket Option accounts), 4 (channels), 5 (money settings), 6 (live view), 7 (analytics) and 8 phase A (the
+demo bot reads its settings and controls from here) of
 [docs/dashboard-backlog.md](../docs/dashboard-backlog.md): read-only reports, a health page, invite-only accounts with
 required TOTP 2FA, per-user Pocket Option accounts with encrypted sessions, the channel list with onboarding and
 per-account trading switches, versioned money and Martingale settings per account with a live stake preview, a live
@@ -20,8 +20,9 @@ dashboard/
 
 The backend imports `po_demo.report` (from the repo root) for every statistic, so the dashboard and the 07:00
 Telegram report use the same definitions. A test checks that every number `plain()` prints matches `/api/summary`.
-It also imports the recorder's parser (`recorder/bs/parser.py`, read-only; the image copies only that file and the
-package's empty `__init__.py`) so the channel onboarding preview parses samples exactly as the recorder does.
+It also imports the recorder's parser (`recorder/bs/parser.py`, read-only) so the channel onboarding preview parses
+samples exactly as the recorder does, and its claims code (`recorder/bs/claims.py` with `store.py`) for the
+Analytics page's channels' claims; the image copies only those files and the package's empty `__init__.py`.
 
 ## API
 
@@ -64,6 +65,9 @@ package's empty `__init__.py`) so the channel onboarding preview parses samples 
   with desired control state and bot report), `POST /accounts/{id}/control`
   (`{"action": "pause" | "resume" | "stop_after_current" | "clear_halt"}`), `GET /accounts/{id}/history`. See
   "Live view" below.
+- Analytics (`/api/analytics`, signed in, scoped like the Overview): `GET ?from=&to=&tz=&account_id=N|all`,
+  `GET /claims?from=&to=`, `GET /export/ladders.csv` and `/export/orders.csv` (same parameters). See "Analytics"
+  below.
 - Internal bot API (`/internal/bot/*`, its own app on a loopback-only port, never on the public site; bearer bot
   token): `GET /accounts/{id}/config`, `POST /accounts/{id}/status`, `GET /accounts/{id}/session` (phase B),
   `GET /supervisor/accounts` and `POST /supervisor/accounts/{id}/worker-token` (supervisor token), plus
@@ -297,6 +301,59 @@ Another user's account answers 404. Overview (`/api/summary?account_id=N`) is sc
 - **Audit**: `bot_control_pause`, `_resume`, `_stop_after_current`, `_clear_halt` with account, kind, the account's
   user, version, whether the HALT file was present, and the state before and after.
 
+## Analytics (Epic 7)
+
+Page "Analytics" (`/analytics`). It replaces the 07:00 Telegram report, which Snad stopped: every number that report
+sent, for any range, per account, plus more.
+
+- **Range and time zone**: Today, Yesterday, 7 days, 30 days, All time, or Custom from/to with date and time. UTC by
+  default (like the report); the switch offers the browser's zone with its offset (`Africa/Accra (this browser,
+  UTC+00:00)`). Presets and custom times are turned into UTC epochs in the browser; the zone (`tz`, an IANA name) is
+  also sent so per-day rows, hour-of-day and weekday splits use it. A bad zone answers 422.
+- **Accounts**: `account_id=N` is one PO account (the owner any, a user only their own; another user's answers 404).
+  `account_id=all` is the total of every account the caller may see (the owner: all of them plus the legacy
+  database; a user: their own) with one row per account. Balances are added up per account (each account's own first
+  balance in the range), ladders and orders are merged with ids kept apart, so drawdown and risk are those of the
+  combined balance. An account whose copy cannot be read is left out and named in `unavailable`.
+- **The report's numbers** (`summary`, same shape as `/api/summary`): balance start/end and change, P&L per day,
+  ladders finished/won/lost all the way/stopped early, wins per level, deepest Martingale, biggest stake, most in one
+  ladder, biggest drop, first entry right with the 95% Wilson interval against break-even at the average payout, and
+  one row per source with its skips. They come from `po_demo.report`'s own helpers through `app/summary.py`. Tests
+  rebuild the `report.plain()` text from these numbers and compare it with `plain()` on the same rows, for all time
+  and for several ranges, on the fixture and on a `.backup` copy of the live database (identical).
+- **More**: the balance curve after every settled order with its running high (the shaded gap is the drawdown,
+  thinned to at most 1,500 points, always keeping the lows), signals not traded by reason (late, not on Pocket
+  Option, could not be read, low payout, cost cap, exposure cap, asset closed, paused, daily stop), stopped-early
+  ladders with their reasons and notes, and one row per Pocket Option asset (asset class, ladders, won, full losses,
+  P&L, deepest level, first-entry rate, skipped signals; the definitions of `report.group_stats`, checked by a test).
+- **Charts** (no chart library: the page needs five simple shapes, built from SVG and plain elements, which render
+  in jsdom tests and add nothing to the shared bundle): balance with drawdown shading, P&L per day, won-at level,
+  first-entry win rate by payout and by hour with interval whiskers and the break-even tick, P&L by asset (best and
+  worst 10) and by channel.
+- **Signal features vs outcome**: for every settled first order (level 0, win or loss, the report's definition), the
+  win rate with n, 95% interval and break-even at that split's payout, split by payout at entry, hour of day and
+  weekday (in the chosen zone), direction, asset class (Forex OTC, Forex, Crypto, Stocks, Commodities, Indices),
+  channel (a shared ladder counts for each channel), the source's own accuracy claim (PocketSignals cards, the
+  recorder's `accuracy_NN` flag in `signals.db`) and lead time (signal seen to entry). Splits with fewer than 30
+  entries are greyed and tagged "too small". No verdicts are drawn.
+- **Channels' claims** (`/api/analytics/claims`, paper, unverified; channel data, so every signed-in user sees it):
+  per channel the recorder's own `bs.claims` numbers for the range (signals per day, OTC %, Deriv %, late %, claimed
+  first-entry rate with interval, level histogram, sequences won vs break-even, results never posted, after the day's
+  first full loss), the per-day sequences as posted (channel time) and yesterday's line. Channel timezone and
+  Martingale depth come from the `channels` table the recorder writes from its config.yaml. A test runs the
+  recorder's `claimed_strategy.py --days 14 --compact` and `day_loss_check.py --yesterday` on the same `signals.db`
+  and gets the same lines. The recorder's `claims.load` gained optional `since`/`until` arguments for past ranges;
+  without them it behaves as before.
+- **CSV export**: ladders and orders of the range, with an `account_id` column, scoped like the page; text cells
+  that a spreadsheet would run as a formula get a leading quote.
+- **Speed**: every query reads the 60 s snapshot copies. Rows are read once per snapshot refresh; a result is fresh
+  for 60 s per (accounts, range, zone) and then served at once while one background refresh replaces it. Measured on
+  this (busy, shared) server: the live-sized copy (432 ladders) answers in about 0.2 s including the first snapshot
+  copy; a synthetic 50,000-ladder database takes about 8.7 s the first time, about 30 ms cached and about 0.1 s when
+  stale (refresh in the background).
+- **Not in scope**: alerts (a full loss, a drop past a limit, a quiet bot) are a later epic; the page only shows
+  numbers.
+
 ## Bot link (Epic 8 phase A)
 
 The existing po-demo bot can take its channels, money settings and controls from the dashboard. It is opt-in per bot:
@@ -441,6 +498,8 @@ BACKEND_URL=http://localhost:8000 npm run dev   # http://localhost:3000
 cd dashboard/backend
 APP_ENV=testing .venv/bin/python -m pytest -q
 .venv/bin/ruff check .
+# optional: Analytics parity on .backup copies of the live databases (see tests/test_analytics_live_copy.py)
+BSDASH_LIVE_COPY_DIR=/path/to/copies APP_ENV=testing .venv/bin/python -m pytest -q tests/test_analytics_live_copy.py
 
 # frontend
 cd dashboard/frontend
