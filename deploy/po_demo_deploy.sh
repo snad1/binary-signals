@@ -34,7 +34,9 @@ PYTHON=${PYTHON:-$PO_ROOT/venv/bin/python}
 MAX_WAIT=7200
 DRY=0
 # --checksum: a same-size edit within the same second as the live file must still count as a change
-RSYNC_EXCLUDES=(--checksum --exclude tests --exclude __pycache__ --exclude '*.pyc')
+# .venv/.pytest_cache/.ruff_cache: a checkout used for tests has these inside po_demo/, and they must never reach /opt.
+RSYNC_EXCLUDES=(--checksum --exclude tests --exclude __pycache__ --exclude '*.pyc' --exclude .venv
+                --exclude .pytest_cache --exclude .ruff_cache)
 
 usage() { sed -n '2,24p' "$0" | sed 's/^# \{0,1\}//'; }
 

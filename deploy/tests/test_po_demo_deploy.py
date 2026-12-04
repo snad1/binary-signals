@@ -58,6 +58,9 @@ def env(tmp_path):
     (src / "store.py").write_text("S = 3\n")
     (src / "tests").mkdir()
     (src / "tests" / "test_x.py").write_text("t = 1\n")
+    for d in (".venv/bin", ".pytest_cache", ".ruff_cache"):
+        (src / d).mkdir(parents=True)
+    (src / ".venv" / "bin" / "python").write_text("venv\n")
     fake = tmp_path / "fake"
     fake.mkdir()
     log, journal = tmp_path / "systemctl.log", tmp_path / "journal.txt"
@@ -100,6 +103,7 @@ def test_deploys_with_backup_excludes_and_verifies(env):
     live = env["live"]
     assert (live / "bot.py").read_text() == "NEW = 2\n" and (live / "store.py").exists()
     assert not (live / "gone.py").exists() and not (live / "tests").exists()
+    assert not any((live / d).exists() for d in (".venv", ".pytest_cache", ".ruff_cache"))  # test envs never copied
     assert (live / "__pycache__" / "bot.cpython-312.pyc").exists()           # excluded, left alone
     bk = next(iter(env["backups"].iterdir()))
     assert (bk / "po_demo" / "bot.py").read_text() == "OLD = 1\n" and (bk / "config.json").exists()
