@@ -339,6 +339,18 @@ class WorkerToken(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class RecorderToken(Base):
+    """The signal recorder's token on the internal bot API (Epic 9): it may only read the channel list the recorder
+    records (with the nudge settings). One at a time: a new one replaces the old. SHA-256 only."""
+
+    __tablename__ = "recorder_tokens"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    created_at: Mapped[datetime] = _now()
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
     __table_args__ = (Index("ix_audit_log_at", "at"),)

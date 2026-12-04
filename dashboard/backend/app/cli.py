@@ -16,6 +16,9 @@ prints it ONCE on stdout, nothing else; pipe it straight into the bot's token fi
 
 `python -m app.cli supervisor-token [--revoke]`: creates (or rotates) the po-demo supervisor's token (Epic 8 phase
 B: list the accounts, get worker tokens, nothing else) and prints it ONCE on stdout, the same way.
+
+`python -m app.cli recorder-token [--revoke]`: creates (or rotates) the signal recorder's token (Epic 9: read the
+channel list it records, nothing else) and prints it ONCE on stdout, the same way.
 """
 import argparse
 import getpass
@@ -87,22 +90,31 @@ def _bot_token(account_id: int, revoke: bool) -> int:
     return 0
 
 
-def _supervisor_token(revoke: bool) -> int:
-    """Like _bot_token: the token alone on stdout, messages on stderr."""
+def _single_token(name: str, issue, revoke_fn, revoke: bool) -> int:
+    """The one-per-dashboard tokens (supervisor, recorder), like _bot_token: the token alone on stdout, messages on
+    stderr."""
     engine = make_engine(_database_url())
     try:
         with Session(engine, expire_on_commit=False) as db:
             if revoke:
-                gone = tokens.revoke_supervisor(db)
-                print("Supervisor token revoked." if gone else "There was no supervisor token.", file=sys.stderr)
+                gone = revoke_fn(db)
+                print(f"{name} token revoked." if gone else f"There was no {name.lower()} token.", file=sys.stderr)
                 return 0
-            token, rotated = tokens.issue_supervisor(db)
+            token, rotated = issue(db)
     finally:
         engine.dispose()
     print(token)
-    print(("Supervisor token rotated: the old one no longer works. " if rotated else "Supervisor token created. ")
+    print((f"{name} token rotated: the old one no longer works. " if rotated else f"{name} token created. ")
           + "It is shown only this once.", file=sys.stderr)
     return 0
+
+
+def _supervisor_token(revoke: bool) -> int:
+    return _single_token("Supervisor", tokens.issue_supervisor, tokens.revoke_supervisor, revoke)
+
+
+def _recorder_token(revoke: bool) -> int:
+    return _single_token("Recorder", tokens.issue_recorder, tokens.revoke_recorder, revoke)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -122,12 +134,16 @@ def main(argv: list[str] | None = None) -> int:
     bot.add_argument("--revoke", action="store_true", help="delete the token instead")
     sup = sub.add_parser("supervisor-token", help="create or rotate the po-demo supervisor's token (printed once)")
     sup.add_argument("--revoke", action="store_true", help="delete the token instead")
+    rec = sub.add_parser("recorder-token", help="create or rotate the signal recorder's token (printed once)")
+    rec.add_argument("--revoke", action="store_true", help="delete the token instead")
     args = parser.parse_args(argv)
 
     if args.command == "bot-token":
         return _bot_token(args.account_id, args.revoke)
     if args.command == "supervisor-token":
         return _supervisor_token(args.revoke)
+    if args.command == "recorder-token":
+        return _recorder_token(args.revoke)
 
     if args.command in ("import-channels", "import-money-settings"):
         engine = make_engine(_database_url())

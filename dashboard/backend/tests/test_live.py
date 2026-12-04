@@ -108,7 +108,7 @@ def test_running_holding_and_scheduled_ladders(live_db):
     assert a["staked"] == mg.ladder_cost(1.0, 85, 3)
     assert a["lost"] == round(sum(LAD85[:3]), 2)
     h = run[2]
-    assert h["holding"] == {"level": 2, "payout_pct": 55.0, "below_pct": 70.0}
+    assert h["holding"] == {"level": 2, "payout_pct": 55.0, "below_pct": 70.0, "since_utc": NOW - 1399}
     assert (h["level"], h["order"]) == (2, None)
     sch = run[3]
     assert (sch["status"], sch["level"], sch["order"], sch["entry_utc"]) == ("scheduled", 0, None, NOW + 240)

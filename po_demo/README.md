@@ -143,10 +143,11 @@ past ones become `missed_restart`.
 - `report.py`: per channel and overall: ladders, wins at each level, full losses, first-entry (L0) win rate
   with 95% Wilson CI vs break-even at the observed payout, net P&L, max drawdown, peak money at risk,
   counts (signals, no_equivalent, capped, aborted, interrupted, closed), entry offset vs channel time.
-  `python -m po_demo.report --compact` (under 1,500 chars) is what `daily_section.sh` prints.
+  `python -m po_demo.report --compact` (under 1,500 chars) was the bot's part of the retired 07:00 report; the
+  dashboard's Analytics page reuses `report.py` (its wrapper `daily_section.sh` is in `archive/daily-report/`).
 - `po-demo.service`: User=po-demo, CPUQuota=20%, MemoryMax=256M, ProtectSystem=strict, writes only `data/`.
 
-## Deploy (not done; for Snad)
+## First install (done 2026-11-30; kept for reference)
 1. `useradd --system --home /opt/po-demo --shell /usr/sbin/nologin po-demo`
 2. Copy this directory to `/opt/po-demo/po_demo`, `python3 -m venv /opt/po-demo/venv`,
    `/opt/po-demo/venv/bin/pip install -r /opt/po-demo/po_demo/requirements.txt` (Python 3.11+).
@@ -155,7 +156,13 @@ past ones become `missed_restart`.
 4. The recorder DB is WAL mode: po-demo needs read access to `signals.db`, `-wal` and `-shm` (they are 0644
    today) and they must exist (the recorder keeps them while it runs).
 5. `sudo -u po-demo /opt/po-demo/venv/bin/python -m po_demo.bot check`, then install the unit.
-6. Append `po_demo/daily_section.sh` to the 07:00 report.
+
+## Deploying a code change
+Use `deploy/po_demo_deploy.sh` from a checkout on the server (`--dry-run` first). It backs up code, config and the
+databases, waits until no ladder is scheduled or running (a ladder holding for a low payout can block it for up to
+`hold_max_s`, 24 h; it says so and gives up after `--max-wait`), rsyncs this directory without `tests` and caches,
+restarts the unit and waits for "demo verified" in the journal. A restart mid-ladder would end that ladder as
+`interrupted` with its losses. Full runbook, switching modes and rollback: `docs/OPERATIONS.md`.
 
 ## Tests (Mac)
 ```

@@ -9,6 +9,8 @@ from datetime import datetime
 from typing import Any
 
 import yaml
+from sqlalchemy import select
+from sqlalchemy.orm import Session
 
 from po_demo.config import normalize_channels
 
@@ -91,6 +93,17 @@ def to_recorder(ch: Channel, now: datetime) -> tuple[dict[str, Any], list[str]]:
         warnings.append(f"{ch.label}: no numeric id yet; the recorder resolves {ch.peer} itself, the bot cannot "
                         f"trade it until the id is added.")
     return entry, warnings
+
+
+def recorder_channels(db: Session, now: datetime) -> list[tuple[Channel, dict[str, Any], list[str]]]:
+    """(channel, recorder entry, warnings) for every channel the recorder reads: onboarding and recording ones (an
+    onboarding channel is recorded, never traded), archived ones left out. The Channels export and the recorder's
+    pull (GET /internal/recorder/channels) both use this, so they cannot drift apart."""
+    out = []
+    for ch in db.scalars(select(Channel).where(Channel.status != "archived").order_by(Channel.id)):
+        entry, warn = to_recorder(ch, now)
+        out.append((ch, entry, warn))
+    return out
 
 
 def dump_yaml(entries: list[dict[str, Any]]) -> str:

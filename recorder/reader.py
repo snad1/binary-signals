@@ -8,6 +8,8 @@
 
 One client, one NewMessage + one MessageEdited handler with chats=[all channels]. Every stored message and
 signal carries its chat_id (bare channel id); results attach only to signals of the same chat_id.
+With `channels_source: dashboard` the list comes from the dashboard and may change while running: the handlers then
+take every chat and store only the current list (bs/dashboard.py, bs/live_channels.py).
 
 Reads messages only. Never sends anything to the channel, never trades.
 """
@@ -21,6 +23,8 @@ import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from bs import pipeline, ledger  # noqa
+from bs import dashboard, live_channels  # noqa
+from bs.live_channels import resolve_target  # noqa: F401 - kept importable from reader
 from bs.store import load_config, connect, Events, channels, bare_id, save_channel  # noqa
 
 log = logging.getLogger("binary-signals")
@@ -36,13 +40,6 @@ def tg_client(cfg):
                           device_model="binary-signals-recorder", receive_updates=True)
 
 
-def resolve_target(raw):
-    raw = str(raw).strip()
-    if raw.lstrip("-").isdigit():
-        return int(raw)
-    return raw.replace("https://t.me/", "").replace("t.me/", "")
-
-
 def _ts(dt):
     return int(dt.timestamp()) if dt else None
 
@@ -55,26 +52,43 @@ def run_checks(con, ev, cfg):
     return n
 
 
-async def resolve_channels(client, chans):
-    """-> list of (entity, channel dict with chat_id filled). Loads dialogs once if an id is not cached."""
-    out, loaded = [], False
+async def resolve_channels(client, chans, strict=True):
+    """-> list of (entity, channel dict with chat_id filled). Loads dialogs once if an id is not cached.
+    strict (file mode): an unresolvable channel stops the start, as before. Not strict (dashboard mode): it is
+    skipped with a warning, so one wrong id added in the dashboard never stops the recording."""
+    out, loaded = [], [False]
     for c in chans:
-        target = resolve_target(c["id"])
         try:
-            ent = await client.get_entity(target)
-        except ValueError:  # private channel id not cached yet: load dialogs once (read-only)
-            if loaded:
+            out.append(await live_channels.resolve_one(client, c, loaded))
+        except Exception as ex:  # noqa: BLE001
+            if strict:
                 raise
-            await client.get_dialogs()
-            loaded = True
-            ent = await client.get_entity(target)
-        c = dict(c, chat_id=str(ent.id))
-        out.append((ent, c))
+            log.warning("cannot resolve channel %s [%s] (%s); skipped for now", c["id"], c["label"],
+                        type(ex).__name__)
     return out
+
+
+def channel_source(cfg, args):
+    """The dashboard ChannelSource when config.yaml says `channels_source: dashboard`, else None (file mode).
+    It fills cfg["channels"] from the dashboard, the cache or config.yaml (see bs/dashboard.py)."""
+    if dashboard.source(cfg) != "dashboard":
+        return None
+    try:
+        src = dashboard.ChannelSource(cfg)
+    except ValueError as ex:
+        log.error("dashboard settings invalid (%s); reading channels from config.yaml", ex)
+        return None
+    entries = src.start()
+    cfg["channels"] = entries
+    if args.only or args.backfill_days is not None:
+        return None
+    return src
 
 
 async def main_async(args, cfg):
     con, ev = connect(cfg["paths"]["db"]), Events(cfg["paths"]["events"])
+    src = channel_source(cfg, args)
+    dynamic = src is not None
     chans = channels(cfg)
     if not chans:
         sys.exit("no channels configured (config.yaml channels: or telegram.channel)")
@@ -86,17 +100,19 @@ async def main_async(args, cfg):
     if not await client.is_user_authorized():
         sys.exit("Session not authorized. Snad must run ./login.sh again.")
     os.chmod(cfg["telegram"]["session"] + ".session", 0o600)
-    resolved = await resolve_channels(client, chans)
+    resolved = await resolve_channels(client, chans, strict=not dynamic)
     for ent, c in resolved:
         save_channel(con, c, getattr(ent, "title", None))
         log.info("reading channel %s [%s] (id %s, tz %s, max MG %s)", getattr(ent, "title", "?"), c["label"],
                  c["chat_id"], c["tz"], c["max_mg"])
-    labels = {c["chat_id"]: c["label"] for _, c in resolved}
-    # Bot chats also hold Snad's own commands (/start, settings); only the bot's messages are signals.
-    incoming_only = {c["chat_id"] for _, c in resolved if c.get("incoming_only")}
+    live = live_channels.LiveChannels(resolved)
+    live.pending = dynamic and len(resolved) < len(chans)
 
     def store(m, chat_id, edited=False):
-        if chat_id in incoming_only and getattr(m, "out", False):
+        if chat_id not in live.active:
+            return None
+        # Bot chats also hold Snad's own commands (/start, settings); only the bot's messages are signals.
+        if chat_id in live.incoming_only and getattr(m, "out", False):
             return None
         reply = m.reply_to.reply_to_msg_id if getattr(m, "reply_to", None) else None
         return pipeline.ingest(con, ev, cfg, chat_id, m.id, _ts(m.date), m.message or "",
@@ -121,7 +137,8 @@ async def main_async(args, cfg):
             return
 
     from telethon import events
-    ents = [e for e, _ in resolved]
+    # dashboard mode: no chats filter, `store` checks the live set, so the list can change without a reconnect
+    ents = None if dynamic else [e for e, _ in resolved]
 
     def chat_of(e):
         return bare_id(e.chat_id)
@@ -148,9 +165,11 @@ async def main_async(args, cfg):
     async def nudge_loop():
         # Only write the recorder does: the start command to bot chats with a `nudge:` block (see bs/nudge.py).
         from bs import nudge
-        targets = [(ent, c) for ent, c in resolved if c.get("nudge")]
         sent = {}
-        while targets:
+        while True:
+            targets = live.nudge_targets()
+            if not targets and not dynamic:
+                return
             for ent, c in targets:
                 n = c["nudge"]
                 try:
@@ -165,9 +184,28 @@ async def main_async(args, cfg):
                     log.warning("nudge %s failed: %s", c["label"], ex)
             await asyncio.sleep(60)
 
+    async def channels_loop():
+        """Dashboard mode: pull the list every poll_s and apply changes in place (bs/live_channels.py)."""
+        assert src is not None
+        loop = asyncio.get_running_loop()
+        while True:
+            await asyncio.sleep(src.opts["poll_s"])
+            try:
+                entries = await loop.run_in_executor(None, src.poll)
+                if entries is None and live.pending:
+                    entries = cfg["channels"]
+                if entries is not None:
+                    await live_channels.apply(client, con, cfg, live, entries, ev, src.version)
+            except Exception:  # noqa: BLE001 - keep recording on the list in use
+                log.exception("channel refresh error")
+
     asyncio.create_task(checker_loop())
     asyncio.create_task(nudge_loop())
-    ev.emit("service_start", channels=labels)
+    if dynamic:
+        asyncio.create_task(channels_loop())
+    labels = live.labels
+    extra = {"channels_source": src.source, "channels_version": src.version} if src is not None else {}
+    ev.emit("service_start", channels=labels, **extra)
     log.info("listening to %d channels: %s", len(labels), ", ".join(labels.values()))
     await client.run_until_disconnected()
 

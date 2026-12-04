@@ -99,6 +99,10 @@ def ladder_view(lad: Row, orders: list[Row], max_level: int = BOT_MAX_LEVEL,
     staked = round(sum(o["stake"] or 0.0 for o in placed), 2)
     lost = round(-sum(o["pnl"] or 0.0 for o in placed if o["result"] == "loss"), 2)
     hold = parse_hold(lad.get("note")) if lad["status"] == "running" and in_flight is None else None
+    if hold is not None:
+        # the hold began when the last order settled
+        closes = [o["close_utc"] for o in placed if o["close_utc"]]
+        hold["since_utc"] = max(closes) if closes else lad.get("started_utc")
 
     if in_flight is not None:
         level, attempt = in_flight["level"], in_flight["attempt"]

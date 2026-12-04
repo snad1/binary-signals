@@ -50,6 +50,14 @@ export function clockTime(epochS: number | null | undefined): string {
   return new Date(epochS * 1000).toLocaleTimeString("en-GB", { hour12: false, hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
+/** How long a ladder has been holding, as "12 min" or "3 h 05 min". */
+export function heldFor(sinceS: number, nowMs: number): string {
+  const min = Math.max(0, Math.floor((nowMs / 1000 - sinceS) / 60));
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${String(min % 60).padStart(2, "0")} min`;
+}
+
+export const RESTART_NOTE = "A bot restart now would end this ladder with its losses.";
+
 /** Rough age in words from epoch seconds. */
 function age(epochS: number | null, nowMs: number): string {
   if (epochS === null) return "never";
@@ -98,6 +106,11 @@ function LadderRow({ x, now }: { x: LiveLadder; now: number }) {
             <span className="text-p2 text-muted">
               payout {x.holding.payout_pct === null ? "unknown" : `${x.holding.payout_pct}%`} under {x.holding.below_pct}%
             </span>
+            {x.holding.since_utc != null && (
+              <span className="text-p2 text-muted" data-testid="held-for">
+                holding for {heldFor(x.holding.since_utc, now)}. {RESTART_NOTE}
+              </span>
+            )}
           </span>
         ) : (
           <span className="font-semibold">

@@ -9,6 +9,7 @@ class Hold(BaseModel):
     level: int
     payout_pct: float | None
     below_pct: float
+    since_utc: float | None = None
 
 
 class InFlight(BaseModel):

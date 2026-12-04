@@ -6,6 +6,8 @@
   worker tokens (Epic 8 phase B).
 - Worker token (`bsw_`): one per account, handed to the supervisor for the worker it starts; the same rights as a
   bot token for that one account. A new one replaces the old, so a worker started earlier loses access.
+- Recorder token (`bsr_`): one in all, from the CLI (`recorder-token`); it may only read the recorder's channel list
+  (Epic 9).
 """
 import secrets
 
@@ -15,11 +17,12 @@ from sqlalchemy.orm import Session
 from .. import clock
 from ..auth.core import audit
 from ..auth.security import sha256_hex
-from ..models import BotToken, PoAccount, SupervisorToken, WorkerToken
+from ..models import BotToken, PoAccount, RecorderToken, SupervisorToken, WorkerToken
 
 PREFIX = "bsb_"
 SUPERVISOR_PREFIX = "bss_"
 WORKER_PREFIX = "bsw_"
+RECORDER_PREFIX = "bsr_"
 
 
 class TokenError(Exception):
@@ -88,6 +91,29 @@ def revoke_supervisor(db: Session) -> bool:
 
 def find_supervisor(db: Session, token: str) -> SupervisorToken | None:
     return db.scalar(select(SupervisorToken).where(SupervisorToken.token_hash == sha256_hex(token)))
+
+
+def issue_recorder(db: Session) -> tuple[str, bool]:
+    """Create the recorder token, replacing any earlier one. Returns (token, rotated). Commits."""
+    token = RECORDER_PREFIX + secrets.token_urlsafe(32)
+    rotated = bool(db.execute(delete(RecorderToken)).rowcount)
+    db.add(RecorderToken(token_hash=sha256_hex(token), created_at=clock.now()))
+    audit(db, "recorder_token_rotated" if rotated else "recorder_token_created", None, None, via="cli")
+    db.commit()
+    return token, rotated
+
+
+def revoke_recorder(db: Session) -> bool:
+    """Delete the recorder token. True when there was one. Commits."""
+    n = db.execute(delete(RecorderToken)).rowcount
+    if n:
+        audit(db, "recorder_token_revoked", None, None, via="cli")
+    db.commit()
+    return bool(n)
+
+
+def find_recorder(db: Session, token: str) -> RecorderToken | None:
+    return db.scalar(select(RecorderToken).where(RecorderToken.token_hash == sha256_hex(token)))
 
 
 def issue_worker(db: Session, account: PoAccount) -> str:

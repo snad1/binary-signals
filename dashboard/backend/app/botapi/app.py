@@ -19,6 +19,7 @@ from ..auth.security import SecretBox
 from ..db import Database
 from ..schemas import Liveness
 from ..settings import MIN_SECRET_KEY_LEN, Settings, get_settings
+from .recorder import router as recorder_router
 from .routes import router
 
 log = logging.getLogger(__name__)
@@ -42,6 +43,7 @@ def create_internal_app(settings: Settings | None = None) -> FastAPI:
     app.add_exception_handler(AuthError, auth_error_handler)
     app.add_exception_handler(RequestValidationError, validation_error_handler)
     app.include_router(router)
+    app.include_router(recorder_router)
 
     @app.get("/internal/healthz", response_model=Liveness)
     def healthz() -> Liveness:
