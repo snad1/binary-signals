@@ -1,6 +1,6 @@
 """FastAPI app: auth (Epic 2), Pocket Option accounts (Epic 3), channels (Epic 4), money settings (Epic 5), live
-view and controls (Epic 6), /api/healthz (open liveness), /api/health (owner only) and /api/summary (per PO
-account: the owner sees all, a user their own, Epic 8 phase B).
+view and controls (Epic 6), analytics and CSV export (Epic 7), /api/healthz (open liveness), /api/health (owner
+only) and /api/summary (per PO account: the owner sees all, a user their own, Epic 8 phase B).
 
 Read-only over the bots' data. Start with `uvicorn --factory app.main:create_app`.
 """
@@ -17,6 +17,7 @@ from po_demo import report
 
 from . import __version__
 from .accounts import routes as accounts
+from .analytics import routes as analytics
 from .auth import admin, routes
 from .auth.core import AuthError
 from .auth.deps import UserAuth, auth_error_handler, csrf_guard, require_owner, validation_error_handler
@@ -83,6 +84,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(channels.router)
     app.include_router(money.router)
     app.include_router(live.router)
+    app.include_router(analytics.router)
 
     def halted() -> bool:
         return halt_file_exists(settings.po_demo_db)

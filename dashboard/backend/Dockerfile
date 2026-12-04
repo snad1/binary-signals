@@ -13,8 +13,9 @@ COPY dashboard/backend/requirements.txt ./
 RUN pip install -r requirements.txt
 
 COPY po_demo/*.py ./po_demo/
-# The recorder's parser only (stdlib, no Telegram code), for the channel onboarding preview.
-COPY recorder/bs/__init__.py recorder/bs/parser.py ./recorder/bs/
+# The recorder's parser (stdlib, no Telegram code) for the channel onboarding preview, and its claims code (plus
+# the sqlite/yaml store helpers it imports) for the Analytics page's channels' claims section.
+COPY recorder/bs/__init__.py recorder/bs/parser.py recorder/bs/claims.py recorder/bs/store.py ./recorder/bs/
 COPY dashboard/backend/alembic.ini ./
 COPY dashboard/backend/migrations ./migrations
 COPY dashboard/backend/app ./app

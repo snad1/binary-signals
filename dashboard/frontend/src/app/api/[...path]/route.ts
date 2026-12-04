@@ -47,6 +47,9 @@ async function forward(req: NextRequest, ctx: Ctx): Promise<NextResponse> {
         "cache-control": "no-store",
       },
     });
+    // CSV exports name their file; nothing else from the backend's headers is passed on
+    const disposition = res.headers.get("content-disposition");
+    if (disposition?.startsWith("attachment;")) out.headers.set("content-disposition", disposition);
     for (const cookie of res.headers.getSetCookie()) out.headers.append("set-cookie", cookie);
     return out;
   } catch {

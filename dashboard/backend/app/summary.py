@@ -83,6 +83,15 @@ def _channels(ladders: list[Row], orders: list[Row], signals: list[Row], now: fl
         }
 
 
+def balance_of(orders: list[Row]) -> dict:
+    """Start balance = the first order's balance_before; end = start + P&L of the settled orders (the report's)."""
+    settled = [o for o in orders if o["result"] in SETTLED]
+    first = next((o["balance_before"] for o in orders if o["balance_before"] is not None), None)
+    pnl_orders = round(sum(o["pnl"] or 0.0 for o in settled), 2)
+    return {"start": first, "end": round(first + pnl_orders, 2) if first is not None else None,
+            "pnl": pnl_orders, "pnl_pct": (pnl_orders / first) if first else None}
+
+
 def summarize(ladders: list[Row], orders: list[Row], signals: list[Row], start: float | None = None,
               end: float | None = None, now: float | None = None, halted: bool = False,
               data_as_of: float | None = None) -> dict:
@@ -91,11 +100,7 @@ def summarize(ladders: list[Row], orders: list[Row], signals: list[Row], start: 
     ladders, orders, signals = filter_range(ladders, orders, signals, start, end)
     settled = [o for o in orders if o["result"] in SETTLED]
     total = report.group_stats(ladders, orders, signals, now)
-
-    first = next((o["balance_before"] for o in orders if o["balance_before"] is not None), None)
-    pnl_orders = round(sum(o["pnl"] or 0.0 for o in settled), 2)
-    balance = {"start": first, "end": round(first + pnl_orders, 2) if first is not None else None,
-               "pnl": pnl_orders, "pnl_pct": (pnl_orders / first) if first else None}
+    balance = balance_of(orders)
 
     days: dict[str, list] = collections.defaultdict(lambda: [0, 0.0])
     for x in ladders:
