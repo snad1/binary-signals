@@ -9,8 +9,8 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     SNAPSHOT_DIR=/tmp/bsdash-snapshots
 
 WORKDIR /app
-COPY dashboard/backend/requirements.txt ./
-RUN pip install -r requirements.txt
+COPY dashboard/backend/requirements.txt dashboard/backend/constraints.txt ./
+RUN pip install -r requirements.txt -c constraints.txt
 
 COPY po_demo/*.py ./po_demo/
 # The recorder's parser (stdlib, no Telegram code) for the channel onboarding preview, and its claims code (plus
