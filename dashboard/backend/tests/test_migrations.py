@@ -21,8 +21,9 @@ TABLES_0003 = TABLES_0001 | {"invites", "recovery_codes", "login_failures"}
 TABLES_0004 = TABLES_0003 | {"channel_samples", "po_account_channels"}
 TABLES_0005 = TABLES_0004 | {"money_settings"}
 TABLES_0006 = TABLES_0005 | {"bot_controls"}
-TABLES = TABLES_0006 | {"bot_tokens", "bot_status"}
-HEAD = "0007"
+TABLES_0007 = TABLES_0006 | {"bot_tokens", "bot_status"}
+TABLES = TABLES_0007 | {"supervisor_tokens", "worker_tokens"}
+HEAD = "0008"
 COLS_0002 = {"users": {"totp_confirmed_at", "totp_last_step", "disabled_at"},
              "auth_sessions": {"token_hash", "stage", "last_2fa_at", "ip", "user_agent"},
              "audit_log": {"ip", "user_agent"}}
@@ -286,7 +287,7 @@ def test_0007_up_and_down_keeps_accounts_and_controls(engine):
                          "VALUES (:a, 1, 'clear_halt', now())"), {"a": aid})
     with engine.begin() as con:
         command.upgrade(_cfg(con), "0007")
-        assert _tables(con) == TABLES
+        assert _tables(con) == TABLES_0007
         # a clear-HALT request from before 0007 has no step-up time, so the bot never acts on it
         assert con.execute(text("SELECT step_up_at FROM bot_controls")).one() == (None,)
         con.execute(text("INSERT INTO bot_tokens(account_id, token_hash) VALUES (:a, repeat('a', 64))"), {"a": aid})
@@ -303,6 +304,41 @@ def test_0007_up_and_down_keeps_accounts_and_controls(engine):
         assert "step_up_at" not in _columns(con, "bot_controls")
         assert con.execute(text("SELECT action FROM bot_controls")).scalar() == "clear_halt"
         assert con.execute(text("SELECT label FROM po_accounts")).scalar() == "d"
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "head")
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD
+
+
+def test_0008_up_and_down_keeps_accounts_and_bot_status(engine):
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0007")
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('a@b.c', 'h') RETURNING id"))\
+            .scalar()
+        aid = con.execute(text("INSERT INTO po_accounts(user_id, label) VALUES (:u, 'd') RETURNING id"),
+                          {"u": uid}).scalar()
+        con.execute(text("INSERT INTO bot_status(account_id, received_at, connected, demo_verified, state, source, "
+                         "halted) VALUES (:a, now(), true, true, 'running', 'dashboard', false)"), {"a": aid})
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0008")
+        assert _tables(con) == TABLES
+        assert con.execute(text("SELECT daily_pnl, daily_stop, state FROM bot_status")).one() == \
+            (None, None, "running")
+        con.execute(text("INSERT INTO supervisor_tokens(token_hash) VALUES (repeat('s', 64))"))
+        con.execute(text("INSERT INTO worker_tokens(account_id, token_hash) VALUES (:a, repeat('w', 64))"),
+                    {"a": aid})
+    with pytest.raises(IntegrityError), engine.begin() as con:
+        con.execute(text("INSERT INTO worker_tokens(account_id, token_hash) VALUES (:a, repeat('x', 64))"),
+                    {"a": aid})
+    with engine.begin() as con:
+        con.execute(text("DELETE FROM po_accounts WHERE id = :a"), {"a": aid})
+        assert con.execute(text("SELECT count(*) FROM worker_tokens")).scalar() == 0
+        aid = con.execute(text("INSERT INTO po_accounts(user_id, label) VALUES (:u, 'd2') RETURNING id"),
+                          {"u": uid}).scalar()
+    with engine.begin() as con:
+        command.downgrade(_cfg(con), "0007")
+        assert _tables(con) == TABLES_0007
+        assert not {"daily_pnl", "daily_stop"} & _columns(con, "bot_status")
+        assert con.execute(text("SELECT label FROM po_accounts")).scalar() == "d2"
     with engine.begin() as con:
         command.upgrade(_cfg(con), "head")
         assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD

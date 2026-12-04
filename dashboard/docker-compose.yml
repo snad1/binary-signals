@@ -41,8 +41,9 @@ services:
     restart: unless-stopped
 
   # Epic 8: the internal bot API for the po-demo bot on the host. Same image, its own app (app.botapi), published on
-  # loopback only: the public site (nginx -> frontend -> /api) can never reach /internal. No DASHBOARD_SECRET_KEY:
-  # it decrypts nothing. No data mounts. Migrations stay with `backend` (it starts after it is healthy).
+  # loopback only: the public site (nginx -> frontend -> /api) can never reach /internal. Phase B: it has
+  # DASHBOARD_SECRET_KEY to decrypt a PO session, only for the token's own switched-on DEMO account (never logged,
+  # answered no-store). No data mounts. Migrations stay with `backend` (it starts after it is healthy).
   bot-api:
     build:
       context: ..
@@ -51,6 +52,7 @@ services:
     environment:
       APP_ENV: production
       DATABASE_URL: postgresql+psycopg://bsdash:${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD}@postgres:5432/bsdash
+      DASHBOARD_SECRET_KEY: ${DASHBOARD_SECRET_KEY:?set DASHBOARD_SECRET_KEY}
     ports:
       - "127.0.0.1:${BOT_API_PORT:-9502}:8001"
     healthcheck:

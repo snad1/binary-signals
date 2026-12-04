@@ -96,7 +96,12 @@ Per PO account, all editable (step-up 2FA for REAL):
   falls back to `config.json`, refuses REAL accounts and invalid data, and reports heartbeat, connection, demo proof,
   balance and the applied version to the Live page. It keeps its own session file. The recorder still reads its
   `config.yaml`. Phase B (one worker per account, sessions from the dashboard): design in
-  [epic8-phase-b-workers.md](epic8-phase-b-workers.md), not built.
+  [epic8-phase-b-workers.md](epic8-phase-b-workers.md).
+- Phase B built (branch feat/bot-workers-per-account): opt-in `"bot_mode": "supervisor"` runs one DEMO worker per
+  switched-on account (asyncio tasks, own data dir and token, session fetched from the bot API into memory only),
+  refuses REAL accounts and duplicate sessions, restarts crashed workers with back-off, drains a switched-off,
+  deleted or re-sessioned account, enforces a daily loss stop and profit target per account, and the Live and
+  Overview pages show per-account figures (the owner all, a user their own). Open: per-account 07:00 report.
 
 ## Epic 9: Migration and hosting
 - 9.1 Move the current demo account, channels and settings into the dashboard.

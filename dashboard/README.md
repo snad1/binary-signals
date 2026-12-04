@@ -59,12 +59,15 @@ package's empty `__init__.py`) so the channel onboarding preview parses samples 
   `GET /{account_id}/history`, `POST /{account_id}/preview` (`{"values": {...}, "payout_pct": 85}`),
   `PUT /{account_id}` (`{"values": {...}, "expected_version": N, "confirm": "<label>"}`; REAL: step-up, and `confirm`
   when the change raises risk). See "Money settings" below.
-- Live view (`/api/live`, owner only): `GET` (bot status, running and scheduled ladders, last 20 finished ladders),
-  `GET /accounts` (every PO account with its desired control state), `POST /accounts/{id}/control`
+- Live view (`/api/live`, signed in, scoped per PO account: the owner all, a user their own): `GET ?account_id=N`
+  (bot status, running and scheduled ladders, last 20 finished ladders), `GET /accounts` (the caller's PO accounts
+  with desired control state and bot report), `POST /accounts/{id}/control`
   (`{"action": "pause" | "resume" | "stop_after_current" | "clear_halt"}`), `GET /accounts/{id}/history`. See
   "Live view" below.
 - Internal bot API (`/internal/bot/*`, its own app on a loopback-only port, never on the public site; bearer bot
-  token): `GET /accounts/{id}/config`, `POST /accounts/{id}/status`, plus `GET /internal/healthz`. See "Bot link" below.
+  token): `GET /accounts/{id}/config`, `POST /accounts/{id}/status`, `GET /accounts/{id}/session` (phase B),
+  `GET /supervisor/accounts` and `POST /supervisor/accounts/{id}/worker-token` (supervisor token), plus
+  `GET /internal/healthz`. See "Bot link" and "Workers per account" below.
 
 Errors from the auth layer are `{"detail": "<plain message>", "code": "<machine code>"}`; the frontend reacts to
 the code (`not_authenticated`, `session_expired`, `mfa_required`, `enrol_required`, `step_up_required`,
@@ -256,8 +259,12 @@ daily profit target are stored but not enforced by the bot yet.
 
 ## Live view (Epic 6)
 
-Page "Live" (`/live`, next to Overview). Owner only, like the other bot figures: the live bot's data belongs to the
-owner until each account runs its own bot (Epic 8); other users see a note and the API answers them 403.
+Page "Live" (`/live`, next to Overview). Since Epic 8 phase B the page has one "Bots" row per PO account (state,
+connection and demo proof, heartbeat, today's P&L with a daily-stop tag, ladders) and shows the picked account's
+data below. The owner sees every account; a user sees only their own accounts and their figures (this lifts the
+owner-only rule for users with accounts); a user without accounts sees a note and the API answers 403 `no_accounts`.
+Another user's account answers 404. Overview (`/api/summary?account_id=N`) is scoped the same way. Without
+`account_id` the owner gets the legacy database as before.
 
 - **Freshness**: the page polls every 10 s and shows "Data as of hh:mm:ss" (the time of the copy it read). The backend
   keeps a second copy of `po_demo.db` just for this page, refreshed at most every `LIVE_SNAPSHOT_MAX_AGE_S` (10 s), with
@@ -324,6 +331,29 @@ never contacted). The design for one worker per account (phase B) is in
   switched off counts as paused; clear HALT removes the HALT file only when the file records its cause and the request
   was 2FA-confirmed after that cause; the demo lock is never switched off. Dashboard down or invalid data: the last
   good config from its cache, else `config.json`.
+
+## Workers per account (Epic 8 phase B)
+
+Opt-in on the bot (`"bot_mode": "supervisor"`, see `po_demo/README.md`); without it nothing changes.
+
+- **Supervisor token**: `python -m app.cli supervisor-token` (prints it once on stdout; `--revoke` deletes it; only
+  its SHA-256 is stored in `supervisor_tokens`; audit `supervisor_token_created`, `_rotated`, `_revoked`). It may
+  only list accounts (`id`, kind, enabled, has a session, session fingerprint) and get a worker token per
+  switched-on DEMO account with a session (REAL 403 `real_refused`, off 409 `disabled`, no session 409
+  `no_session`). A worker token (`worker_tokens`, one per account, rotated on each request, audit
+  `worker_token_issued`) has the rights of that account's bot token, nothing more.
+- **Session** (`GET /internal/bot/accounts/{id}/session`, own account only): the decrypted frame and its
+  fingerprint, `Cache-Control: no-store`, audit `bot_session_fetched` (account, `via` worker or bot, never the
+  frame). Refused for REAL, switched-off and session-less accounts, and with 409 `duplicate_session` while another
+  account's bot reports connected on the same session (2 min). The bot-api service needs `DASHBOARD_SECRET_KEY` for
+  this; without it the route answers 503 `session_unavailable` and everything else works. "Test connection" on the
+  PO accounts page is refused (409 `bot_session`) while a bot is connected on that session.
+- **Per-account data**: the legacy account (`PO_DEMO_LEGACY_ACCOUNT_ID`, default 1) is `PO_DEMO_DB`; every other
+  account is `<dir of PO_DEMO_DB>/accounts/<id>/po_demo.db`, each with its own HALT file. A database whose recorded
+  owner is another account is shown as empty. Status rows get `daily_pnl` and `daily_stop` (`loss_stop`,
+  `profit_target`).
+- **Daily limits**: Money settings `daily_loss_stop` and `daily_profit_target` (off by default), enforced by
+  supervisor workers only.
 
 ## Reading the bots' live SQLite safely
 
@@ -448,7 +478,9 @@ stop or clear-HALT request of an account, cascade-deleted with the account); it 
 downgrade drops the table with the whole control history. `0007` adds `bot_tokens` (SHA-256 of each account's bot
 token), `bot_status` (the bot's newest report per account) and `bot_controls.step_up_at`; it changes no existing rows
 (old clear-HALT requests keep `step_up_at` empty, so the bot never acts on them), and its downgrade drops both tables
-(every bot token stops working) and the column. Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
+(every bot token stops working) and the column. `0008` adds `supervisor_tokens`, `worker_tokens` (cascade-deleted
+with the account) and `bot_status.daily_pnl`/`daily_stop`; it changes no existing rows, and its downgrade drops
+both tables (the supervisor and its workers stop being able to call) and the two columns. Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
 only. The `settings` key/value table from `0001` stays unused.
 
 ## Deploying with Coolify (binary.snadstudio.com)
@@ -464,7 +496,7 @@ only. The `settings` key/value table from `0001` stays unused.
 4. Deploy, then create the owner once, in the backend container (Coolify terminal, or
    `docker exec -it <backend container> python -m app.cli create-owner --email you@example.com`). The password is
    asked twice and not echoed. Sign in at `/login`, scan the QR code, save the recovery codes.
-5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0007`.
+5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0008`.
 6. Compare Overview > "All time" with the latest 07:00 report: the report is all-time, so the numbers should match
    (up to the ladders that finished between 07:00 and now).
 
@@ -482,3 +514,13 @@ The named volume `bsdash-pg` holds the dashboard database; back it up before Epi
    run `sudo -u po-demo /opt/po-demo/venv/bin/python -m po_demo.bot check` (it prints the pulled config, no secret),
    and restart po-demo only when no ladder is running. Switching back: set `"settings_source": "file"` (or remove the
    key) and restart the same way.
+
+### Switching po-demo to one worker per account (Epic 8 phase B)
+
+1. Deploy with `DASHBOARD_SECRET_KEY` on the `bot-api` service too (both compose files pass it); `/health` shows
+   migration `0008`.
+2. The owner creates the supervisor token on the server and writes it straight into the bot's secrets:
+   `( umask 077; docker exec $(docker ps -q -f name=backend-<app>) python -m app.cli supervisor-token > /opt/po-demo/secrets/supervisor_token ) && chown po-demo: /opt/po-demo/secrets/supervisor_token && chmod 400 /opt/po-demo/secrets/supervisor_token`.
+3. With no ladder running: back up `config.json` and `data/po_demo.db` (`sqlite3 .backup`), add
+   `"bot_mode": "supervisor"` next to `"settings_source": "dashboard"`, run `po_demo.bot check`, restart po-demo.
+   Switching back: remove `bot_mode` (or set `"single"`) and restart the same way.

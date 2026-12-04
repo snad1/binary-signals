@@ -14,6 +14,7 @@ import argparse
 import asyncio
 import json
 import logging
+import math
 import os
 import sqlite3
 import sys
@@ -22,7 +23,7 @@ import uuid
 
 from . import __version__, mapping, mg, protocol
 from .client import AuthRefused, NotReady, OrderRejected, POClient
-from .config import AUTH_EXIT, HALT_EXIT, SETTINGS_SOURCES, Settings
+from .config import AUTH_EXIT, BOT_MODES, HALT_EXIT, SESSION_SOURCES, SETTINGS_SOURCES, Settings
 from .dashboard import Controls, Sync, halt_cause, may_clear_halt
 from .guard import DemoGuard, GuardError, check_url, parse_auth_frame
 from .signals import SignalSource
@@ -62,7 +63,7 @@ class Bot:
     force when it starts, so running ladders keep their settings. In file mode `sync` is None and nothing changes.
     """
 
-    def __init__(self, settings, client, store, source, clock=None, sync=None):
+    def __init__(self, settings, client, store, source, clock=None, sync=None, worker=None):
         self.cfg = settings
         self.c = client
         self.s = store
@@ -81,6 +82,8 @@ class Bot:
         self.stopped = False
         self.client_task = None
         self.halt_note = None
+        # supervisor mode: the worker's control block (drain_reason set = finish running ladders, then return)
+        self.worker = worker
 
     # ---------- dashboard mode ----------
     def apply_remote(self, settings, controls, version=None, enabled=True, money_version=None):
@@ -98,6 +101,34 @@ class Bot:
         self.apply_remote(self.sync.settings(), self.sync.controls(), rc.version if rc else None,
                           self.sync.enabled(), rc.money_version if rc else None)
 
+    def daily(self):
+        """(realised P&L of today's finished ladders, UTC day; which daily limit is hit or None). The limits are
+        off unless a supervisor worker took them from the dashboard."""
+        cfg = self.cfg
+        start = math.floor(self.clock.now() / 86_400) * 86_400
+        pnl = self.s.realised_pnl(start, start + 86_400)
+        if cfg.daily_loss_stop is not None and pnl <= -cfg.daily_loss_stop + 1e-9:
+            return pnl, "loss_stop"
+        if cfg.daily_profit_target is not None and pnl >= cfg.daily_profit_target - 1e-9:
+            return pnl, "profit_target"
+        return pnl, None
+
+    def stop_reason(self):
+        """(status, plain reason) when no new ladder may start now, else None. Always None in file mode."""
+        if self.worker is not None and self.worker.drain_reason:
+            return "paused", f"worker stopping: {self.worker.drain_reason}"
+        why = self.paused_reason()
+        if why:
+            return "paused", why
+        if self.cfg.daily_loss_stop is None and self.cfg.daily_profit_target is None:
+            return None
+        pnl, hit = self.daily()
+        if hit == "loss_stop":
+            return "daily_stop", f"daily loss stop: today {pnl:+.2f} <= -{self.cfg.daily_loss_stop:.2f} (UTC day)"
+        if hit == "profit_target":
+            return "daily_stop", f"daily profit target: today {pnl:+.2f} >= {self.cfg.daily_profit_target:.2f} (UTC day)"
+        return None
+
     def paused_reason(self):
         """Why no new ladder may start now, or None. Always None in file mode."""
         if not self.enabled:
@@ -113,17 +144,20 @@ class Bot:
             return "halted"
         if self.stopped:
             return "stopped"
-        if self.controls.stop_after_current:
+        if self.controls.stop_after_current or (self.worker is not None and self.worker.drain_reason):
             return "stopping"
         if not self.enabled:
             return "disabled"
         if self.controls.new_ladders_paused:
+            return "paused"
+        if (self.cfg.daily_loss_stop is not None or self.cfg.daily_profit_target is not None) and self.daily()[1]:
             return "paused"
         return "running"
 
     def status_body(self):
         """The status report the dashboard's Live page shows. No secret, no session data."""
         sync = self.sync
+        daily_pnl, daily_hit = self.daily()
         return {
             "heartbeat_utc": time.time(), "connected": bool(self.c.connected), "demo_verified": bool(self.c.demo_ok),
             "balance": self.c.balance, "applied_version": self.applied_version,
@@ -133,12 +167,13 @@ class Bot:
             "halt_reason": None, "running": len(self.s.ladders("running")),
             "scheduled": len(self.s.ladders("scheduled")),
             "note": (sync.last_error if sync else None) or self.halt_note, "bot_version": __version__,
+            "daily_pnl": daily_pnl, "daily_stop": daily_hit,
         }
 
     def _status_key(self):
         b = self.status_body()
         return tuple(b[k] for k in ("connected", "demo_verified", "applied_version", "state", "source", "running",
-                                    "scheduled", "note"))
+                                    "scheduled", "note", "daily_pnl", "daily_stop"))
 
     async def sync_loop(self):
         """Pull the config every dashboard_poll_s, push status every dashboard_status_s and whenever it changes."""
@@ -229,8 +264,8 @@ class Bot:
                     status = "late"   # Snad: a call posted at or after its own entry time is not traded
                 elif lid is not None:
                     status = "shared"   # same trade from another channel: traded once, credited to both
-                elif self.paused_reason():
-                    status = "paused"   # dashboard mode only: no new ladders while paused or stopping
+                elif (stop := self.stop_reason()) is not None:
+                    status = stop[0]    # dashboard mode only: paused, stopping, or a daily limit hit
                 else:
                     lid = self.s.new_ladder(signal_id=sig.id, chat_id=sig.chat_id, channel=channel, asset=po,
                                             direction=sig.direction, channel_entry_utc=sig.entry_utc,
@@ -271,9 +306,9 @@ class Bot:
         try:
             await self.clock.sleep_until(L["aligned_entry_utc"])
             cfg = self.cfg
-            why = self.paused_reason()
-            if why:
-                self._end(lid, "paused", 0.0, note=f"not started: {why}")
+            stop = self.stop_reason()
+            if stop:
+                self._end(lid, stop[0], 0.0, note=f"not started: {stop[1]}")
                 return
             self.s.set_ladder(lid, status="running", started_utc=self.clock.now())
             while level <= cfg.max_level:
@@ -503,6 +538,9 @@ class Bot:
             while not await self.c.wait_ready(self.cfg.ready_timeout_s):
                 if self.client_task.done():
                     self.client_task.result()
+                if self.worker is not None and self.worker.drain_reason:
+                    await self.c.drop()
+                    return "drained"
             try:
                 self.labels.update(await asyncio.to_thread(self.src.labels))
             except sqlite3.Error as e:
@@ -517,6 +555,11 @@ class Bot:
                     self.client_task.result()
                 if self.sync is not None:
                     await self._stop_or_resume()
+                if self.worker is not None and self.worker.drain_reason and not self.tasks:
+                    log.info("worker for account %s stopping (%s): no ladder left", self.s.account_id,
+                             self.worker.drain_reason)
+                    await self.c.drop()
+                    return "drained"
                 try:
                     await self.poll_once()
                 except sqlite3.Error as e:
@@ -531,27 +574,34 @@ class Bot:
                 t.cancel()
 
 
-def preflight(settings):
-    """Offline checks before any socket: HALT file, demo URLs, demo secret frame. Returns (guard, frame)."""
+def preflight(settings, frame=None):
+    """Offline checks before any socket: HALT file, demo URLs, demo secret frame (read from secrets/ssid unless a
+    supervisor worker passes the frame it holds in memory). Returns (guard, frame)."""
     guard = DemoGuard(settings.halt_path)
     guard.refuse_if_halted()
     for u in settings.urls:
         check_url(u)
-    try:
-        with open(settings.secret_path) as f:
-            frame = f.read().strip()
-    except OSError as e:
-        raise GuardError(f"cannot read the secret frame ({type(e).__name__})") from None
+    if frame is None:
+        try:
+            with open(settings.secret_path) as f:
+                frame = f.read().strip()
+        except OSError as e:
+            raise GuardError(f"cannot read the secret frame ({type(e).__name__})") from None
     parse_auth_frame(frame)
     return guard, frame
 
 
 async def amain(settings):
+    if settings.bot_mode == "supervisor":
+        from .supervisor import amain_supervisor
+
+        return await amain_supervisor(settings)
     if settings.settings_source == "dashboard":
         return await amain_dashboard(settings)
     guard, frame = preflight(settings)
     client = POClient(frame, guard, settings.urls, ready_timeout=settings.ready_timeout_s)
-    bot = Bot(settings, client, Store(settings.db_path), SignalSource(settings.signals_db, settings.channels))
+    bot = Bot(settings, client, Store(settings.db_path, settings.account_id),
+              SignalSource(settings.signals_db, settings.channels))
     return await bot.run()
 
 
@@ -568,13 +618,15 @@ def _halt_status(settings, sync, store, note):
     }
 
 
-async def wait_halt_cleared(settings, sync, store):
+async def wait_halt_cleared(settings, sync, store, worker=None):
     """Dashboard mode with a HALT file: no socket, no orders, the process stays up. Polls the dashboard and removes
     the file only when may_clear_halt allows it (cause recorded, 2FA-confirmed request made after it). Returns once
-    the file is gone, whoever removed it."""
+    the file is gone, whoever removed it, or when a supervisor worker is told to stop (nothing runs while halted)."""
     log.error("HALT file present: no Pocket Option connection until it is cleared (dashboard or by hand)")
     last = None
     while os.path.exists(settings.halt_path):
+        if worker is not None and worker.drain_reason:
+            return
         await asyncio.to_thread(sync.refresh)
         ok, why = may_clear_halt(settings.halt_path, sync.controls())
         if ok:
@@ -592,33 +644,46 @@ async def wait_halt_cleared(settings, sync, store):
         await asyncio.sleep(settings.dashboard_poll_s)
 
 
-async def amain_dashboard(settings, connect=None, source=None, sync=None):
-    """Dashboard mode supervisor: settings from the dashboard (else the cache, else config.json), a HALT waits for
-    a confirmed clear request instead of ending the process, then the demo preflight and connection run again."""
+async def amain_dashboard(settings, connect=None, source=None, sync=None, session=None, worker=None, clock=None):
+    """Dashboard mode: settings from the dashboard (else the cache, else config.json), a HALT waits for a confirmed
+    clear request instead of ending the process, then the demo preflight and connection run again.
+
+    Supervisor workers pass `session` (a blocking callable returning the frame, fetched from the dashboard and held
+    in memory only) and `worker` (its control block: the current Bot is put on `worker.bot`, and a drain request
+    makes this return "drained" once no ladder runs)."""
     sync = sync or Sync.from_settings(settings)
     await asyncio.to_thread(sync.load_cache)
     await asyncio.to_thread(sync.refresh)
-    store = Store(settings.db_path)
+    store = Store(settings.db_path, settings.account_id)
     src = source or SignalSource(settings.signals_db, settings.channels)
-    while True:
-        if os.path.exists(settings.halt_path):
-            await wait_halt_cleared(settings, sync, store)
-        try:
-            guard, frame = preflight(settings)
-        except GuardError:
+    try:
+        while True:
             if os.path.exists(settings.halt_path):
-                continue
-            raise
-        client = POClient(frame, guard, settings.urls, connect=connect, ready_timeout=settings.ready_timeout_s)
-        bot = Bot(sync.settings(), client, store, src, sync=sync)
-        bot.apply_sync()
-        try:
-            return await bot.run()
-        except GuardError as e:
-            if not os.path.exists(settings.halt_path):
+                await wait_halt_cleared(settings, sync, store, worker)
+                if worker is not None and worker.drain_reason:
+                    return "drained"
+            frame = await asyncio.to_thread(session) if session is not None else None
+            try:
+                guard, frame = preflight(settings, frame)
+            except GuardError:
+                if os.path.exists(settings.halt_path):
+                    continue
                 raise
-            log.error("stopped by the demo guard: %s", e)
-            await client.drop()
+            client = POClient(frame, guard, settings.urls, connect=connect, ready_timeout=settings.ready_timeout_s)
+            frame = None
+            bot = Bot(sync.settings(), client, store, src, clock=clock, sync=sync, worker=worker)
+            bot.apply_sync()
+            if worker is not None:
+                worker.bot = bot
+            try:
+                return await bot.run()
+            except GuardError as e:
+                if not os.path.exists(settings.halt_path):
+                    raise
+                log.error("stopped by the demo guard: %s", e)
+                await client.drop()
+    finally:
+        store.db.close()
 
 
 def check_dashboard(settings):
@@ -643,7 +708,18 @@ def main(argv=None):
     if settings.settings_source not in SETTINGS_SOURCES:
         log.error("settings_source %r is not one of %s", settings.settings_source, ", ".join(SETTINGS_SOURCES))
         return 2
+    if settings.bot_mode not in BOT_MODES or settings.session_source not in SESSION_SOURCES:
+        log.error("bot_mode must be one of %s and session_source one of %s", ", ".join(BOT_MODES),
+                  ", ".join(SESSION_SOURCES))
+        return 2
+    if settings.bot_mode == "supervisor" and settings.settings_source != "dashboard":
+        log.error("bot_mode supervisor needs settings_source dashboard")
+        return 2
     try:
+        if a.cmd == "check" and settings.bot_mode == "supervisor":
+            from .supervisor import check_supervisor
+
+            return 0 if check_supervisor(settings) else 1
         if a.cmd == "check":
             preflight(settings)
             print("preflight ok: no HALT file, demo endpoints, demo secret frame")

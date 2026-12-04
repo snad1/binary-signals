@@ -1,6 +1,7 @@
-# Epic 8 phase B: one worker per Pocket Option account (design note, not built)
+# Epic 8 phase B: one worker per Pocket Option account (design note)
 
-Status: proposal. Phase A (branch feat/bot-reads-dashboard) lets the single po-demo bot take its channels, money
+Status: built on branch feat/bot-workers-per-account. The section "As built" at the end lists where the build
+differs from this proposal and why. Phase A (branch feat/bot-reads-dashboard) lets the single po-demo bot take its channels, money
 settings and controls from the dashboard; it still uses its own session file and runs one account. Phase B runs one
 isolated worker per switched-on account, with the session coming from the dashboard.
 
@@ -51,3 +52,33 @@ isolated worker per switched-on account, with the session coming from the dashbo
 - Session handed out only to its own token; REAL refused; same fingerprint on two accounts refused.
 - Account switched off with a ladder running: the ladder finishes, then the worker stops.
 - Supervisor restart: running ladders are reconciled per worker exactly as today.
+
+## As built (feat/bot-workers-per-account)
+- **Workers are asyncio tasks, not child processes.** One supervisor process (`python -m po_demo.bot run` with
+  `"bot_mode": "supervisor"`) runs each worker as a task: today's dashboard-mode bot with its own data dir, database,
+  HALT file, config cache, Pocket Option socket and token. Why: the bot is I/O bound, a task costs no extra Python
+  interpreter per account, the systemd unit and its `RestartPreventExitStatus` stay as they are, and a worker's crash
+  is caught by the supervisor (logged with the code line and the exception type, never its text) and restarted with a
+  back-off of 5 s doubling to 5 min. A HALT in a worker never ends the process (dashboard mode idles until a
+  2FA-confirmed clear), so it does not touch the other workers. What tasks do not give: a memory limit per worker;
+  move to `po-worker@<id>` units when there are many accounts.
+- **Data dirs**: the legacy account (`legacy_account_id`, default 1) keeps `/opt/po-demo/data` (no move needed, its
+  rows get `account_id` 1); every other account gets `/opt/po-demo/data/accounts/<id>/`. That keeps the dashboard's
+  one read-only mount (`/opt/po-demo/data`) enough for every account. Each database also carries `account_id` on
+  `signals_seen`, `ladders` and `orders` and records its owner in `meta`, so a database moved into the wrong
+  account's dir is refused by the bot and shown as empty by the dashboard.
+- **Endpoints**: `GET /internal/bot/supervisor/accounts` (id, kind, enabled, has_session, session fingerprint; no
+  label, user or frame) and `POST /internal/bot/supervisor/accounts/{id}/worker-token` (switched-on DEMO account with
+  a session only; rotates). The supervisor token cannot read configs, sessions or post status; it gets worker
+  tokens, and a worker token has exactly an account bot token's rights for its own account.
+- **Session refusal by fingerprint**: the supervisor never starts two workers on one fingerprint (a running worker
+  keeps its session, otherwise the lowest account id wins; the legacy `secrets/ssid` counts too), and the session
+  endpoint refuses (409 `duplicate_session`) while another
+  account's bot reports connected on the same session within the last 2 minutes.
+- **Legacy session file**: `"session_source": "file"` (default) keeps account 1 on `secrets/ssid`; `"dashboard"`
+  fetches it like every other account.
+- **Daily loss stop and profit target** (Money page, per account, off by default): enforced only by supervisor
+  workers, on the realised P&L of ladders finished today (UTC); once hit no new ladders until the next UTC day,
+  running ladders finish; the state and today's P&L go to the Live page.
+- **Not built here**: the per-account section in the 07:00 report (it still reads `/opt/po-demo/data/po_demo.db`, the
+  legacy account).

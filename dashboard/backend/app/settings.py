@@ -7,8 +7,8 @@ MIN_SECRET_KEY_LEN = 32
 
 
 class Settings(BaseSettings):
-    """DATABASE_URL, PO_DEMO_DB, SIGNALS_DB, SNAPSHOT_DIR, SNAPSHOT_MAX_AGE_S, APP_ENV, DASHBOARD_SECRET_KEY,
-    COOKIE_SECURE, TRUST_FORWARDED_FOR, PO_ENDPOINT_DOMAINS, PO_DEMO_SSID_PATH, PO_TEST_TIMEOUT_S,
+    """DATABASE_URL, PO_DEMO_DB, PO_DEMO_LEGACY_ACCOUNT_ID, SIGNALS_DB, SNAPSHOT_DIR, SNAPSHOT_MAX_AGE_S, APP_ENV,
+    DASHBOARD_SECRET_KEY, COOKIE_SECURE, TRUST_FORWARDED_FOR, PO_ENDPOINT_DOMAINS, PO_DEMO_SSID_PATH, PO_TEST_TIMEOUT_S,
     PO_TEST_MIN_INTERVAL_S, CHANNEL_READY_MIN_SAMPLES, CHANNEL_MAX_SAMPLES, LIVE_SNAPSHOT_MAX_AGE_S,
     LIVE_STALE_AFTER_MIN."""
 
@@ -16,6 +16,9 @@ class Settings(BaseSettings):
 
     database_url: str | None = None
     po_demo_db: str = "/data/po-demo/po_demo.db"
+    # Epic 8 phase B: the account whose rows live in PO_DEMO_DB (today's bot); every other account's worker writes
+    # <dir of PO_DEMO_DB>/accounts/<id>/po_demo.db. Must match the bot's legacy_account_id (default 1 on both).
+    po_demo_legacy_account_id: int = 1
     signals_db: str = "/data/binary-signals/signals.db"
     snapshot_dir: str = "/tmp/bsdash-snapshots"
     snapshot_max_age_s: float = 60.0

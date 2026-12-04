@@ -102,6 +102,9 @@ class LiveOut(BaseModel):
     status: BotStatus
     running: list[LiveLadder]
     recent: list[RecentLadder]
+    # Epic 8 phase B: the account shown, and whether its bot has written any data yet
+    account_id: int | None = None
+    has_data: bool = True
 
 
 class ControlState(BaseModel):
@@ -134,6 +137,12 @@ class BotLink(BaseModel):
     scheduled: int | None
     note: str | None
     bot_version: str | None
+    # Epic 8 phase B: today's realised P&L as the bot reports it, which daily limit stopped new ladders (if any),
+    # and the limits saved in the dashboard (None = off)
+    daily_pnl: float | None = None
+    daily_stop: Literal["loss_stop", "profit_target"] | None = None
+    daily_loss_stop: float | None = None
+    daily_profit_target: float | None = None
 
 
 class AccountControl(BaseModel):
@@ -150,6 +159,10 @@ class AccountControl(BaseModel):
     updated_by: str | None
     applied_at: datetime | None
     bot: BotLink | None = None
+    # a lower account id holds the same session: the supervisor does not run this one (one socket per session)
+    duplicate_of: int | None = None
+    # whether a bot has written data for this account yet (None when not looked up)
+    has_data: bool | None = None
 
 
 class ControlIn(BaseModel):

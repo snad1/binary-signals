@@ -86,10 +86,13 @@ def make_settings(tmp_path, po_db, signals_db, database_url=None):
 
 
 def signed_in(app):
-    """The report/health tests run without Postgres; they stand in a signed-in user for the auth dependency."""
+    """The report/health tests run without Postgres; they stand in a signed-in owner for the auth dependency."""
+    from types import SimpleNamespace
+
     from app.auth.deps import require_owner, require_user
-    app.dependency_overrides[require_user] = lambda: None
-    app.dependency_overrides[require_owner] = lambda: None
+    owner = SimpleNamespace(user=SimpleNamespace(id=1, role="owner"), session=None, token="")
+    app.dependency_overrides[require_user] = lambda: owner
+    app.dependency_overrides[require_owner] = lambda: owner
     return app
 
 

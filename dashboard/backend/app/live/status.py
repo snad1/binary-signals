@@ -248,6 +248,24 @@ def stale_check(now: float, last_activity: float | None, newest_sig: float | Non
     return quiet >= stale_after_s and now - newest_sig >= SIGNAL_GRACE_S
 
 
+def empty(stale_after_s: float, now: float | None = None) -> dict:
+    """The /api/live body for an account whose bot has not written anything yet."""
+    now = time.time() if now is None else now
+    start = day_start(now)
+    return {
+        "generated_at": now,
+        "status": {
+            "last_activity_utc": None, "last_activity": None, "heartbeat_utc": None, "halted": False,
+            "balance": None, "running": 0, "scheduled": 0,
+            "today": {"date": datetime.fromtimestamp(start, UTC).strftime("%Y-%m-%d"), "ladders": 0, "pnl": 0.0},
+            "newest_signal_utc": None, "signals_readable": False, "stale": False,
+            "stale_after_min": stale_after_s / 60.0,
+        },
+        "running": [],
+        "recent": [],
+    }
+
+
 def build(po_path: str, signals_path: str | None, halt: bool, stale_after_s: float, now: float | None = None,
           max_level: int = BOT_MAX_LEVEL) -> dict:
     """The /api/live body minus the snapshot times. signals_path None (or unreadable) leaves the stale check off."""

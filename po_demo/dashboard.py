@@ -33,7 +33,11 @@ _HALT_LINE_RE = re.compile(r"^(\d{9,11}) +(\S.*)$")
 
 
 class DashboardError(Exception):
-    """The dashboard could not be reached or answered with an error status."""
+    """The dashboard could not be reached or answered with an error status (`status`, None when unreachable)."""
+
+    def __init__(self, message, status=None):
+        super().__init__(message)
+        self.status = status
 
 
 class InvalidConfig(Exception):
@@ -171,7 +175,7 @@ class DashboardClient:
         except urllib.error.HTTPError as e:
             if e.code == 304:
                 return 304, e.headers, b""
-            raise DashboardError(f"dashboard answered {e.code}") from None
+            raise DashboardError(f"dashboard answered {e.code}", status=e.code) from None
         except (urllib.error.URLError, OSError, ValueError) as e:
             raise DashboardError(f"dashboard unreachable ({type(e).__name__})") from None
 
@@ -194,6 +198,54 @@ class DashboardClient:
         req = urllib.request.Request(self._url("status"), data=data, method="POST",
                                      headers={"Content-Type": "application/json"})
         self._call(req)
+
+    def fetch_session(self):
+        """The account's session frame (supervisor workers, Epic 8 phase B). Kept in memory by the caller only;
+        never logged, never cached. Raises DashboardError, whose text never holds the frame."""
+        _, _, body = self._call(urllib.request.Request(self._url("session"), method="GET"))
+        try:
+            frame = json.loads(body).get("frame")
+        except (ValueError, AttributeError):
+            raise DashboardError("dashboard answered with an invalid session reply") from None
+        if not isinstance(frame, str) or not frame.strip():
+            raise DashboardError("dashboard answered with an invalid session reply")
+        return frame.strip()
+
+
+class SupervisorClient(DashboardClient):
+    """The supervisor's calls (Epic 8 phase B): list the accounts and get a worker token per account. Its token can
+    do nothing else on the bot API."""
+
+    def __init__(self, base_url, token, timeout=10.0):
+        self.base = check_url(base_url)
+        self._token = token
+        self.timeout = timeout
+        self._opener = urllib.request.build_opener(urllib.request.ProxyHandler({}), _NoRedirect())
+
+    def _json(self, req):
+        _, _, body = self._call(req)
+        try:
+            return json.loads(body)
+        except ValueError:
+            raise DashboardError("dashboard answered with invalid JSON") from None
+
+    def accounts(self):
+        """[{id, kind, enabled, has_session, session_fingerprint, duplicate_of}, ...] for every PO account."""
+        data = self._json(urllib.request.Request(f"{self.base}/internal/bot/supervisor/accounts", method="GET"))
+        rows = data.get("accounts") if isinstance(data, dict) else None
+        if not isinstance(rows, list) or not all(isinstance(r, dict) and _is_int(r.get("id")) for r in rows):
+            raise DashboardError("dashboard answered with an invalid account list")
+        return rows
+
+    def worker_token(self, account_id):
+        """A fresh worker token for one switched-on DEMO account (the previous one stops working)."""
+        url = f"{self.base}/internal/bot/supervisor/accounts/{int(account_id)}/worker-token"
+        data = self._json(urllib.request.Request(url, data=b"{}", method="POST",
+                                                 headers={"Content-Type": "application/json"}))
+        tok = data.get("token") if isinstance(data, dict) else None
+        if not isinstance(tok, str) or not tok:
+            raise DashboardError("dashboard answered without a worker token")
+        return tok
 
 
 def save_cache(path, payload):
@@ -284,8 +336,9 @@ class Sync:
         self.real_refused = False
 
     @classmethod
-    def from_settings(cls, settings):
-        token = read_token(settings.dashboard_token_path)
+    def from_settings(cls, settings, token=None):
+        """`token` (a supervisor worker's, held in memory only) wins over the token file."""
+        token = token or read_token(settings.dashboard_token_path)
         client = None
         if token is None:
             log.error("dashboard mode: no token at %s; using the cache or config.json", settings.dashboard_token_path)
@@ -347,10 +400,14 @@ class Sync:
             self.source = "cache"
 
     def settings(self):
-        """A fresh Settings for new ladders: config.json plus the dashboard's channels and money settings."""
+        """A fresh Settings for new ladders: config.json plus the dashboard's channels and money settings. The daily
+        loss stop and profit target are taken by supervisor workers only; the single bot runs as before."""
         if self.current is None:
             return dataclasses.replace(self.base)
-        return self.base.with_dashboard(self.current.channels, money_rules.to_po_config(self.current.money))
+        m = self.current.money
+        daily = ((m.get("daily_loss_stop"), m.get("daily_profit_target")) if self.base.bot_mode == "supervisor"
+                 else (None, None))
+        return self.base.with_dashboard(self.current.channels, money_rules.to_po_config(m), daily)
 
     def controls(self):
         return self.current.controls if self.current is not None else Controls()

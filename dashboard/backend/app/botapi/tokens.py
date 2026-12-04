@@ -1,4 +1,12 @@
-"""Bot tokens: one per PO account, stored as SHA-256 only, created or rotated from the CLI (owner on the server)."""
+"""Bot API tokens, stored as SHA-256 only.
+
+- Bot token (`bsb_`): one per DEMO account, created or rotated from the CLI by the owner on the server; the single
+  po-demo bot uses it (Epic 8 phase A).
+- Supervisor token (`bss_`): one in all, from the CLI (`supervisor-token`); it may only list the accounts and get
+  worker tokens (Epic 8 phase B).
+- Worker token (`bsw_`): one per account, handed to the supervisor for the worker it starts; the same rights as a
+  bot token for that one account. A new one replaces the old, so a worker started earlier loses access.
+"""
 import secrets
 
 from sqlalchemy import delete, select
@@ -7,9 +15,11 @@ from sqlalchemy.orm import Session
 from .. import clock
 from ..auth.core import audit
 from ..auth.security import sha256_hex
-from ..models import BotToken, PoAccount
+from ..models import BotToken, PoAccount, SupervisorToken, WorkerToken
 
 PREFIX = "bsb_"
+SUPERVISOR_PREFIX = "bss_"
+WORKER_PREFIX = "bsw_"
 
 
 class TokenError(Exception):
@@ -50,5 +60,40 @@ def revoke(db: Session, account_id: int) -> bool:
     return bool(n)
 
 
-def find(db: Session, token: str) -> BotToken | None:
-    return db.scalar(select(BotToken).where(BotToken.token_hash == sha256_hex(token)))
+def find(db: Session, token: str) -> BotToken | WorkerToken | None:
+    """The bot or worker token row for `token`; both carry `account_id`."""
+    h = sha256_hex(token)
+    return (db.scalar(select(BotToken).where(BotToken.token_hash == h))
+            or db.scalar(select(WorkerToken).where(WorkerToken.token_hash == h)))
+
+
+def issue_supervisor(db: Session) -> tuple[str, bool]:
+    """Create the supervisor token, replacing any earlier one. Returns (token, rotated). Commits."""
+    token = SUPERVISOR_PREFIX + secrets.token_urlsafe(32)
+    rotated = bool(db.execute(delete(SupervisorToken)).rowcount)
+    db.add(SupervisorToken(token_hash=sha256_hex(token), created_at=clock.now()))
+    audit(db, "supervisor_token_rotated" if rotated else "supervisor_token_created", None, None, via="cli")
+    db.commit()
+    return token, rotated
+
+
+def revoke_supervisor(db: Session) -> bool:
+    """Delete the supervisor token. True when there was one. Commits."""
+    n = db.execute(delete(SupervisorToken)).rowcount
+    if n:
+        audit(db, "supervisor_token_revoked", None, None, via="cli")
+    db.commit()
+    return bool(n)
+
+
+def find_supervisor(db: Session, token: str) -> SupervisorToken | None:
+    return db.scalar(select(SupervisorToken).where(SupervisorToken.token_hash == sha256_hex(token)))
+
+
+def issue_worker(db: Session, account: PoAccount) -> str:
+    """A fresh worker token for `account` (callers check it is a switched-on DEMO account). Replaces the previous
+    one. Does not commit."""
+    token = WORKER_PREFIX + secrets.token_urlsafe(32)
+    db.execute(delete(WorkerToken).where(WorkerToken.account_id == account.id))
+    db.add(WorkerToken(account_id=account.id, token_hash=sha256_hex(token), created_at=clock.now()))
+    return token

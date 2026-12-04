@@ -4,6 +4,7 @@ Every incoming event payload and every outgoing frame passes through DemoGuard. 
 account writes a persistent HALT file and raises GuardError; the bot then exits with HALT_EXIT and
 refuses to start again until Snad deletes the file by hand.
 """
+import hashlib
 import json
 import logging
 import os
@@ -55,6 +56,20 @@ def parse_auth_frame(frame):
     if not d.get("session"):
         raise GuardError("auth frame has no session")
     return {"isDemo": 1, "uid": d.get("uid"), "platform": d.get("platform")}
+
+
+def session_fingerprint(frame):
+    """SHA-256 hex of the frame's session value, the same fingerprint the dashboard stores for an account
+    (dashboard/backend/app/accounts/frames.py). Tells sessions apart without keeping anything reversible.
+    Raises GuardError when the frame has no session."""
+    try:
+        arr = json.loads((frame or "").strip()[2:])
+        session = arr[1]["session"]
+    except (ValueError, TypeError, KeyError, IndexError):
+        raise GuardError("auth frame has no session") from None
+    if not isinstance(session, str) or not session.strip():
+        raise GuardError("auth frame has no session")
+    return hashlib.sha256(session.encode()).hexdigest()
 
 
 def find_real_marker(payload, depth=0):

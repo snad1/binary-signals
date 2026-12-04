@@ -72,6 +72,8 @@ export interface Summary {
   first_entry: FirstEntry;
   signals: number;
   channels: ChannelRow[];
+  /** The PO account these figures are for (Epic 8 phase B). */
+  account_id?: number | null;
 }
 
 /**
@@ -507,6 +509,9 @@ export interface Live {
   };
   running: LiveLadder[];
   recent: RecentLadder[];
+  /** The PO account shown (Epic 8 phase B) and whether its bot has written any data yet. */
+  account_id?: number | null;
+  has_data?: boolean;
 }
 
 export type ControlAction = "pause" | "resume" | "stop_after_current" | "clear_halt";
@@ -540,6 +545,12 @@ export interface BotLink {
   scheduled: number | null;
   note: string | null;
   bot_version: string | null;
+  /** Today's (UTC) realised P&L as the worker reports it, and which daily limit stopped new ladders (Epic 8 phase B). */
+  daily_pnl?: number | null;
+  daily_stop?: "loss_stop" | "profit_target" | null;
+  /** The limits saved on the Money page; null = off. */
+  daily_loss_stop?: number | null;
+  daily_profit_target?: number | null;
 }
 
 export interface AccountControl {
@@ -557,6 +568,10 @@ export interface AccountControl {
   applied_at: string | null;
   /** The bot's newest status report (Epic 8); null until a bot in dashboard mode has reported for this account. */
   bot: BotLink | null;
+  /** A lower account id holds the same session, so the supervisor does not run this one. */
+  duplicate_of?: number | null;
+  /** Whether a bot has written data for this account yet. */
+  has_data?: boolean | null;
 }
 
 export interface ControlVersion {
