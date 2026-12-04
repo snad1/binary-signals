@@ -8,6 +8,19 @@ telegram:
   secrets_file: /opt/binary-signals/secrets/telegram.json  # {"api_id": ..., "api_hash": "..."} 0600
   backfill_days: 0          # on service start, also read the last N days of history (0 = off)
 
+# Where the channel list (and the PocketSignals nudge settings) comes from (Epic 9):
+#   file      = the channels: list below (default; the dashboard is never contacted)
+#   dashboard = the dashboard's Channels page, pulled every 60 s from the loopback bot API with the recorder token;
+#               changes apply without a restart; the last good list is cached in the data dir; if the dashboard
+#               cannot be reached it uses that cache, and without a cache the channels: list below.
+channels_source: file
+# dashboard:                                   # optional, these are the defaults
+#   url: http://127.0.0.1:9502
+#   token_file: /opt/binary-signals/secrets/recorder_token
+#   poll_s: 60
+#   timeout_s: 10
+#   cache: /opt/binary-signals/data/dashboard_channels.json
+
 # Channels read by the ONE Telegram client (read-only). id = Telethon peer id (-100...) or @name.
 # Per channel: label (reports), tz (used when a signal has no timezone), expiry_s (default expiry),
 # max_mg (the channel's own Martingale levels), unmarked_otc (pairs without 'OTC':

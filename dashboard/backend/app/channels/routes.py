@@ -191,8 +191,7 @@ def export(auth: OwnerAuth, db: DB) -> ExportOut:
     """What recorder/config.yaml `channels:` and each account's po-demo `channels` would hold. Changes nothing."""
     now = clock.now()
     entries, warnings = [], []
-    for ch in db.scalars(select(Channel).where(Channel.status != "archived").order_by(Channel.id)):
-        entry, warn = recorder_config.to_recorder(ch, now)
+    for _, entry, warn in recorder_config.recorder_channels(db, now):
         entries.append(entry)
         warnings.extend(warn)
     po = []

@@ -464,7 +464,7 @@ export interface LiveLadder {
   max_level: number;
   base_stake: number;
   order: LiveInFlight | null;
-  holding: { level: number; payout_pct: number | null; below_pct: number } | null;
+  holding: { level: number; payout_pct: number | null; below_pct: number; since_utc?: number | null } | null;
   note: string | null;
   staked: number;
   lost: number;

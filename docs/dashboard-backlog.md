@@ -1,6 +1,7 @@
 # Binary-signals dashboard: backlog
 
-Source: Snad's voice note, 2026-12-02. Status: proposal, not started. Each story ships as its own branch and PR
+Source: Snad's voice note, 2026-12-02. Status: Epics 1 to 9 built (see "Status" at the end). Each story ships as its
+own branch and PR
 (x-implement flow), with its own tests run on the server in a scratch copy, never against the live bot.
 
 ## Goal
@@ -114,6 +115,25 @@ Per PO account, all editable (step-up 2FA for REAL):
 - 9.1 Move the current demo account, channels and settings into the dashboard.
 - 9.2 Run old and new side by side read-only, compare numbers, then switch the bot to dashboard config.
 - 9.3 Backups of the dashboard DB, and a rollback path to the current `config.json` bot.
+- Built (branch feat/epic9-switchover): the recorder can read its channel list and nudge settings from the
+  dashboard (opt-in `channels_source: dashboard`, recorder token `bsr_` with read-only scope on the loopback bot API,
+  60 s pull with ETag, changes applied without restarting Telegram, onboarding recorded and archived not, cache in its
+  data dir, fallback to the cache then `config.yaml`, the list tested equal to the Channels export); the 07:00 report
+  wrappers moved to `archive/daily-report/`; [OPERATIONS.md](OPERATIONS.md) runbook (services, ports, paths, backups,
+  safe restarts, switching each piece and back, rollback per epic, post-deploy checks, known limits);
+  `deploy/po_demo_deploy.sh` (backup, wait for a gap with no ladder, rsync, restart, verify, dry run); the Live page
+  shows how long a held ladder has held and that a restart would end it. The po-demo account, channels and money
+  settings were moved and switched in Epic 8 (phase A and B deploys).
+
+## Status (2026-12-04)
+Epics 1 to 9 built and merged or in review; 3.4/3.5 (several accounts, REAL accounts) and 7.4 to 7.6 are covered by
+Epics 8 and 7. Follow-ups:
+- Alerts (bot quiet, deep Martingale, daily stop hit): separate branch feat/dashboard-alerts.
+- Per-account section in a report or export for workers other than account 1.
+- Recorder status on the Live/Health page (source dashboard/cache/file, version, last pull), reported by the recorder.
+- Backfill of a channel added in the dashboard (today it is recorded from the moment it is added).
+- Use `deploy/po_demo_deploy.sh` for routine po-demo deploys and retire the ad hoc watcher scripts.
+- Scheduled `pg_dump` of the dashboard database with rotation.
 
 ## Suggested order
 1 -> 2 -> 3.1-3.3 -> 7.1-7.3 (first useful release: login and reports) -> 4 -> 5 -> 6 -> 8 -> 9

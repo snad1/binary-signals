@@ -412,6 +412,25 @@ Opt-in on the bot (`"bot_mode": "supervisor"`, see `po_demo/README.md`); without
 - **Daily limits**: Money settings `daily_loss_stop` and `daily_profit_target` (off by default), enforced by
   supervisor workers only.
 
+## Recorder link (Epic 9)
+
+Opt-in on the recorder (`channels_source: dashboard` in its `config.yaml`, see `recorder/README.md`); without it the
+recorder never contacts the dashboard.
+
+- **Recorder token**: `python -m app.cli recorder-token` (prints it once on stdout; `--revoke` deletes it; one at a
+  time, only its SHA-256 is stored in `recorder_tokens`; audit `recorder_token_created`, `_rotated`, `_revoked`).
+- **Scope**: the token reaches only `GET /internal/recorder/channels` on the bot API. Bot, worker and supervisor
+  tokens answer 401 there, and the recorder token answers 401 on every `/internal/bot/*` route. The public app does
+  not mount `/internal` (404).
+- **Payload**: `{schema: 1, channels: [...], warnings, version}`. The channel entries are built by
+  `recorder_config.recorder_channels`, the same function as the Channels export's `recorder_yaml`, so the two cannot
+  differ: onboarding and recording channels (onboarding ones are recorded, never traded), archived ones left out, the
+  nudge block for chats that have it switched on, each entry with its `status`. `version` hashes the entries, sent as
+  the ETag (`If-None-Match` answers 304). A channel in an IANA zone is written with today's fixed offset, so the
+  version changes by itself after a daylight-saving switch and the recorder picks up the new offset within a minute.
+- **Live page**: a ladder that holds for a low payout shows how long it has held (since its last order settled) and
+  that a bot restart would end it with its losses.
+
 ## Reading the bots' live SQLite safely
 
 `po_demo.db` and `signals.db` are WAL databases written all the time by other users (`po-demo`, `root`). The
@@ -539,7 +558,9 @@ token), `bot_status` (the bot's newest report per account) and `bot_controls.ste
 (old clear-HALT requests keep `step_up_at` empty, so the bot never acts on them), and its downgrade drops both tables
 (every bot token stops working) and the column. `0008` adds `supervisor_tokens`, `worker_tokens` (cascade-deleted
 with the account) and `bot_status.daily_pnl`/`daily_stop`; it changes no existing rows, and its downgrade drops
-both tables (the supervisor and its workers stop being able to call) and the two columns. Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
+both tables (the supervisor and its workers stop being able to call) and the two columns. `0009` adds
+`recorder_tokens`; it changes no existing rows, and its downgrade drops it (a recorder in dashboard mode then gets 401
+and keeps its cached list). Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
 only. The `settings` key/value table from `0001` stays unused.
 
 ## Deploying with Coolify (binary.snadstudio.com)
@@ -555,7 +576,7 @@ only. The `settings` key/value table from `0001` stays unused.
 4. Deploy, then create the owner once, in the backend container (Coolify terminal, or
    `docker exec -it <backend container> python -m app.cli create-owner --email you@example.com`). The password is
    asked twice and not echoed. Sign in at `/login`, scan the QR code, save the recovery codes.
-5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0008`.
+5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0009`.
 6. Compare Overview > "All time" with the latest 07:00 report: the report is all-time, so the numbers should match
    (up to the ladders that finished between 07:00 and now).
 
@@ -583,3 +604,14 @@ The named volume `bsdash-pg` holds the dashboard database; back it up before Epi
 3. With no ladder running: back up `config.json` and `data/po_demo.db` (`sqlite3 .backup`), add
    `"bot_mode": "supervisor"` next to `"settings_source": "dashboard"`, run `po_demo.bot check`, restart po-demo.
    Switching back: remove `bot_mode` (or set `"single"`) and restart the same way.
+
+### Switching the recorder to the dashboard (Epic 9)
+
+1. Deploy; `/health` shows migration `0009`. Check the Channels export equals the live `config.yaml` channels
+   (see [docs/OPERATIONS.md](../docs/OPERATIONS.md), "Recorder: file and dashboard").
+2. The owner creates the recorder token straight into the recorder's secrets, never on screen:
+   `( umask 077; docker exec $(docker ps -q -f name=backend-<app>) python -m app.cli recorder-token > /opt/binary-signals/secrets/recorder_token ) && chmod 400 /opt/binary-signals/secrets/recorder_token`.
+3. Back up `config.yaml`, set `channels_source: dashboard`, restart binary-signals (its restart never cuts a
+   ladder). Switching back: `channels_source: file` and restart.
+
+All services, ports, paths, deploy and rollback steps: [docs/OPERATIONS.md](../docs/OPERATIONS.md).

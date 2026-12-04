@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AccountControl, BotLink, Live, Me } from "@/lib/api";
 
-import { EPIC8_NOTE, LiveClient, POLL_MS, clockTime, countdown, liveUrl, shortVersion } from "./LiveClient";
+import { EPIC8_NOTE, LiveClient, POLL_MS, RESTART_NOTE, clockTime, countdown, heldFor, liveUrl, shortVersion } from "./LiveClient";
 import { StepUpProvider } from "./StepUpDialog";
 
 const me = (role: "owner" | "user"): Me => ({ id: 1, email: "owner@x.io", role, stage: "full", last_2fa_at: null, recovery_codes_left: 10 });
@@ -67,7 +67,7 @@ function live(nowS: number, over: Partial<Live["status"]> = {}): Live {
         max_level: 7,
         base_stake: 1,
         order: null,
-        holding: { level: 2, payout_pct: 55, below_pct: 70 },
+        holding: { level: 2, payout_pct: 55, below_pct: 70, since_utc: nowS - 7_530 },
         note: "holding at level 2: payout 55.0% < 70%",
         staked: 3.18,
         lost: 3.18,
@@ -206,6 +206,13 @@ describe("countdown", () => {
     expect(countdown(1000, 1000 * 1000)).toBe("due");
     expect(clockTime(null)).toBe("-");
   });
+
+  it("says how long a ladder has been holding", () => {
+    expect(heldFor(1000, 1000 * 1000 + 59_000)).toBe("0 min");
+    expect(heldFor(1000, 1000 * 1000 + 12 * 60_000)).toBe("12 min");
+    expect(heldFor(1000, 1000 * 1000 + 3 * 3_600_000 + 5 * 60_000)).toBe("3 h 05 min");
+    expect(heldFor(1000, 900 * 1000)).toBe("0 min");
+  });
 });
 
 describe("LiveClient", () => {
@@ -222,6 +229,7 @@ describe("LiveClient", () => {
     const held = within(table).getByTestId("ladder-2");
     expect(within(held).getByText("holding at MG2")).toBeTruthy();
     expect(within(held).getByText("payout 55% under 70%")).toBeTruthy();
+    expect(within(held).getByTestId("held-for").textContent).toBe(`holding for 2 h 05 min. ${RESTART_NOTE}`);
     expect(within(within(table).getByTestId("ladder-3")).getByText(/starts in 4:0\d/)).toBeTruthy();
     expect(screen.getByText("$880.00")).toBeTruthy();
     expect(screen.getByText(/Snad demo test: \$1,234\.50/)).toBeTruthy();

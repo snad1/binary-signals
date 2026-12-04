@@ -22,8 +22,9 @@ TABLES_0004 = TABLES_0003 | {"channel_samples", "po_account_channels"}
 TABLES_0005 = TABLES_0004 | {"money_settings"}
 TABLES_0006 = TABLES_0005 | {"bot_controls"}
 TABLES_0007 = TABLES_0006 | {"bot_tokens", "bot_status"}
-TABLES = TABLES_0007 | {"supervisor_tokens", "worker_tokens"}
-HEAD = "0008"
+TABLES_0008 = TABLES_0007 | {"supervisor_tokens", "worker_tokens"}
+TABLES = TABLES_0008 | {"recorder_tokens"}
+HEAD = "0009"
 COLS_0002 = {"users": {"totp_confirmed_at", "totp_last_step", "disabled_at"},
              "auth_sessions": {"token_hash", "stage", "last_2fa_at", "ip", "user_agent"},
              "audit_log": {"ip", "user_agent"}}
@@ -320,7 +321,7 @@ def test_0008_up_and_down_keeps_accounts_and_bot_status(engine):
                          "halted) VALUES (:a, now(), true, true, 'running', 'dashboard', false)"), {"a": aid})
     with engine.begin() as con:
         command.upgrade(_cfg(con), "0008")
-        assert _tables(con) == TABLES
+        assert _tables(con) == TABLES_0008
         assert con.execute(text("SELECT daily_pnl, daily_stop, state FROM bot_status")).one() == \
             (None, None, "running")
         con.execute(text("INSERT INTO supervisor_tokens(token_hash) VALUES (repeat('s', 64))"))
@@ -339,6 +340,25 @@ def test_0008_up_and_down_keeps_accounts_and_bot_status(engine):
         assert _tables(con) == TABLES_0007
         assert not {"daily_pnl", "daily_stop"} & _columns(con, "bot_status")
         assert con.execute(text("SELECT label FROM po_accounts")).scalar() == "d2"
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "head")
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD
+
+
+def test_0009_up_and_down_only_adds_recorder_tokens(engine):
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0008")
+        con.execute(text("INSERT INTO supervisor_tokens(token_hash) VALUES (repeat('s', 64))"))
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0009")
+        assert _tables(con) == TABLES
+        con.execute(text("INSERT INTO recorder_tokens(token_hash) VALUES (repeat('r', 64))"))
+    with pytest.raises(IntegrityError), engine.begin() as con:
+        con.execute(text("INSERT INTO recorder_tokens(token_hash) VALUES (repeat('r', 64))"))
+    with engine.begin() as con:
+        command.downgrade(_cfg(con), "0008")
+        assert _tables(con) == TABLES_0008
+        assert con.execute(text("SELECT count(*) FROM supervisor_tokens")).scalar() == 1
     with engine.begin() as con:
         command.upgrade(_cfg(con), "head")
         assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD
