@@ -15,6 +15,7 @@ from .. import clock
 from ..auth.core import AuthError, Client, audit
 from ..auth.deps import DB, Auth, ClientInfo, StepUpAuth, UserAuth, check_recent_2fa, owned
 from ..auth.schemas import OkOut
+from ..botapi.inuse import session_in_use
 from ..models import PoAccount, User
 from . import frames
 from .check import run_check
@@ -196,6 +197,14 @@ def _refuse_bot_session(request: Request, a: PoAccount) -> None:
                                             "the bot, so the test is refused.")
 
 
+def _refuse_session_in_use(db: Session, a: PoAccount) -> None:
+    """Epic 8 phase B: refuse the test while any account's bot reports being connected on this session, since a
+    second login would knock that bot off (one socket per session)."""
+    if session_in_use(db, a.session_fingerprint) is not None:
+        raise AuthError(409, "bot_session", "A bot is connected on this session right now. Testing it would "
+                                            "disconnect the bot, so the test is refused.")
+
+
 @router.post("/{account_id}/test", response_model=AccountOut)
 def test_connection(account_id: int, request: Request, auth: UserAuth, db: DB, client: ClientInfo) -> AccountOut:
     """Connect-only check (DEMO accounts): log in, prove demo, read the balance, disconnect. Never sends an order.
@@ -213,6 +222,7 @@ def test_connection(account_id: int, request: Request, auth: UserAuth, db: DB, c
         left = int((a.last_test_at + wait - now).total_seconds()) + 1
         raise AuthError(429, "rate_limited", f"One test per minute per account. Try again in {left} s.")
     _refuse_bot_session(request, a)
+    _refuse_session_in_use(db, a)
     urls = list(a.endpoints.get("urls", []))
     if not urls:
         raise AuthError(409, "no_endpoints", "Add at least one socket URL first.")

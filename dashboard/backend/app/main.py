@@ -1,5 +1,6 @@
 """FastAPI app: auth (Epic 2), Pocket Option accounts (Epic 3), channels (Epic 4), money settings (Epic 5), live
-view and controls (Epic 6), /api/healthz (open liveness), /api/health and /api/summary (owner only).
+view and controls (Epic 6), /api/healthz (open liveness), /api/health (owner only) and /api/summary (per PO
+account: the owner sees all, a user their own, Epic 8 phase B).
 
 Read-only over the bots' data. Start with `uvicorn --factory app.main:create_app`.
 """
@@ -18,11 +19,12 @@ from . import __version__
 from .accounts import routes as accounts
 from .auth import admin, routes
 from .auth.core import AuthError
-from .auth.deps import auth_error_handler, csrf_guard, require_owner, validation_error_handler
+from .auth.deps import UserAuth, auth_error_handler, csrf_guard, require_owner, validation_error_handler
 from .auth.security import SecretBox
 from .channels import routes as channels
 from .db import Database
 from .live import routes as live
+from .live.data import AccountSnapshots, belongs_to, resolve
 from .live.status import halted as halt_file_exists
 from .money import routes as money
 from .schemas import Health, Liveness, Summary
@@ -64,6 +66,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     # the Live page's own copy, so its 10 s refresh never makes the summary copy refresh more often
     app.state.po_live = Snapshot("po_demo_live", settings.po_demo_db, settings.snapshot_dir,
                                  settings.live_snapshot_max_age_s)
+    # Epic 8 phase B: one copy per account and purpose; the legacy account keeps the two copies above
+    app.state.po_accounts = AccountSnapshots(settings, "po_demo", settings.snapshot_max_age_s, app.state.po)
+    app.state.po_live_accounts = AccountSnapshots(settings, "po_demo_live", settings.live_snapshot_max_age_s,
+                                                  app.state.po_live)
     app.state.db = Database(settings.database_url)
     app.state.sessionmaker = (sessionmaker(app.state.db.engine, expire_on_commit=False)
                               if app.state.db.engine is not None else None)
@@ -98,22 +104,34 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             postgres={"configured": reachable is not None, "reachable": reachable, "migration": rev},
             halted=halted())
 
-    @app.get("/api/summary", response_model=Summary, dependencies=[Depends(require_owner)])
-    def summary(request: Request,
+    @app.get("/api/summary", response_model=Summary)
+    def summary(request: Request, auth: UserAuth,
                 from_: str | None = Query(None, alias="from", description="UTC epoch seconds/ms or ISO 8601"),
-                to: str | None = Query(None, description="exclusive end; UTC epoch seconds/ms or ISO 8601")) -> Summary:
+                to: str | None = Query(None, description="exclusive end; UTC epoch seconds/ms or ISO 8601"),
+                account_id: int | None = Query(None, description="PO account; the owner sees all, a user their own")
+                ) -> Summary:
+        """Figures of one PO account's bot (Epic 8 phase B): the owner any account (no id: the legacy database), a
+        user only their own accounts (no id: their first)."""
         try:
             start, end = parse_instant(from_), parse_instant(to)
         except BadInstant:
             raise HTTPException(422, "from/to must be a UTC epoch or an ISO 8601 date-time") from None
         if start is not None and end is not None and start >= end:
             raise HTTPException(422, "from must be before to")
-        snap: Snapshot = request.app.state.po
+        target = resolve(request, auth, account_id)
+        now = time.time()
+        if target.path is None:
+            return Summary(**summarize([], [], [], start, end, now=now), account_id=target.account_id)
+        snap: Snapshot = request.app.state.po_accounts.for_path(target.account_id, target.path)
         try:
-            ladders, orders, signals = report.load(snap.get())
+            path = snap.get()
         except SourceUnavailable:
             raise HTTPException(503, "The bot data is not readable right now; see /api/health") from None
-        return Summary(**summarize(ladders, orders, signals, start, end, now=time.time(), halted=halted(),
-                                   data_as_of=snap.status().snapshot_at))
+        if not belongs_to(path, target.account_id, settings):
+            return Summary(**summarize([], [], [], start, end, now=now), account_id=target.account_id)
+        ladders, orders, signals = report.load(path)
+        return Summary(**summarize(ladders, orders, signals, start, end, now=now,
+                                   halted=halt_file_exists(target.path), data_as_of=snap.status().snapshot_at),
+                       account_id=target.account_id)
 
     return app

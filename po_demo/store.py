@@ -1,4 +1,11 @@
-"""The bot's own SQLite: signals seen, ladders, orders. Only the asyncio thread touches it."""
+"""The bot's own SQLite: signals seen, ladders, orders. Only the asyncio thread touches it.
+
+Epic 8 phase B: every row carries the PO account it belongs to (`account_id`). Each account has its own database
+file (the supervisor gives every worker its own data dir), and a Store refuses a file that holds another account's
+rows, so a mixed-up data dir can never show or settle one account's trades as another's. An older database without
+the column is migrated once at open, in one transaction: existing rows become the opening account's (on the live
+bot that is account 1), and opening it again changes nothing.
+"""
 import os
 import sqlite3
 import time
@@ -7,17 +14,17 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS signals_seen(
   signal_id INTEGER PRIMARY KEY, chat_id TEXT, channel TEXT, asset_raw TEXT, asset TEXT, source TEXT,
   po_asset TEXT, direction TEXT, channel_entry_utc INTEGER, aligned_entry_utc INTEGER, mg_entries TEXT,
-  status TEXT, ladder_id INTEGER, seen_utc REAL, note TEXT);
+  status TEXT, ladder_id INTEGER, seen_utc REAL, note TEXT, account_id INTEGER NOT NULL DEFAULT {aid});
 CREATE TABLE IF NOT EXISTS ladders(
   id INTEGER PRIMARY KEY AUTOINCREMENT, signal_id INTEGER UNIQUE, chat_id TEXT, channel TEXT,
   asset TEXT, direction TEXT, channel_entry_utc INTEGER, aligned_entry_utc INTEGER, seen_utc REAL,
   status TEXT, final_level INTEGER, pnl REAL DEFAULT 0, payout_pct REAL,
-  created_utc REAL, started_utc REAL, ended_utc REAL, note TEXT);
+  created_utc REAL, started_utc REAL, ended_utc REAL, note TEXT, account_id INTEGER NOT NULL DEFAULT {aid});
 CREATE TABLE IF NOT EXISTS orders(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ladder_id INTEGER NOT NULL, level INTEGER NOT NULL,
   attempt INTEGER NOT NULL DEFAULT 0, stake REAL, payout_pct REAL, request_id TEXT UNIQUE, deal_id TEXT,
   status TEXT, open_utc REAL, expected_close_utc REAL, close_utc REAL, result TEXT, pnl REAL,
-  raw_profit REAL, balance_before REAL, note TEXT,
+  raw_profit REAL, balance_before REAL, note TEXT, account_id INTEGER NOT NULL DEFAULT {aid},
   UNIQUE(ladder_id, level, attempt));
 CREATE INDEX IF NOT EXISTS ix_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS ix_ladders_key ON ladders(asset, direction, channel_entry_utc);
@@ -25,19 +32,63 @@ CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
 """
 
 OPEN_ORDER_STATES = ("sending", "open", "unconfirmed")
+ACCOUNT_TABLES = ("signals_seen", "ladders", "orders")
+ACTIVE_LADDER_STATES = ("scheduled", "running")
+
+
+class ForeignDatabase(Exception):
+    """The database holds another account's rows; the bot refuses to use it."""
+
+
+def _account_id(v):
+    if isinstance(v, bool) or not isinstance(v, int) or v <= 0:
+        raise ValueError("account_id must be a positive integer")
+    return v
 
 
 class Store:
     """Thin helper over sqlite3; every write commits so a crash loses at most the in-flight call."""
 
-    def __init__(self, path):
+    def __init__(self, path, account_id=1):
+        self.account_id = _account_id(account_id)
         os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.execute("PRAGMA journal_mode=WAL")
-        self.db.executescript(SCHEMA)
+        self.db.executescript(SCHEMA.format(aid=self.account_id))
+        self.migrated = self._migrate()
+        self._check_owner()
+
+    def _migrate(self):
+        """Add account_id to the tables of an older database (rows become this account's) and record the owner in
+        meta. One transaction; a second run finds nothing to do. Returns the tables changed."""
+        missing = [t for t in ACCOUNT_TABLES
+                   if "account_id" not in {r[1] for r in self.db.execute(f"PRAGMA table_info({t})")}]
+        has_meta = self.db.execute("SELECT 1 FROM meta WHERE k='account_id'").fetchone() is not None
+        if not missing and has_meta:
+            return []
+        self.db.commit()
+        self.db.execute("BEGIN IMMEDIATE")
+        try:
+            for t in missing:
+                self.db.execute(f"ALTER TABLE {t} ADD COLUMN account_id INTEGER NOT NULL DEFAULT {self.account_id}")
+            if not has_meta:
+                self.db.execute("INSERT INTO meta VALUES('account_id', ?)", (str(self.account_id),))
+            self.db.commit()
+        except BaseException:
+            self.db.rollback()
+            raise
+        return missing
+
+    def _check_owner(self):
+        owner = self.db.execute("SELECT v FROM meta WHERE k='account_id'").fetchone()[0]
+        found = {r[0] for t in ACCOUNT_TABLES for r in self.db.execute(f"SELECT DISTINCT account_id FROM {t}")}
+        if owner != str(self.account_id) or found - {self.account_id}:
+            self.db.close()
+            raise ForeignDatabase(f"this database belongs to account {owner}, not {self.account_id}")
 
     def _ins(self, table, **kw):
+        kw["account_id"] = self.account_id
         cols = ",".join(kw)
         q = ",".join("?" * len(kw))
         cur = self.db.execute(f"INSERT INTO {table}({cols}) VALUES({q})", list(kw.values()))
@@ -52,6 +103,7 @@ class Store:
     # signals
     def add_signal(self, **kw):
         """Record a recorder signal once (INSERT OR IGNORE keeps the first verdict)."""
+        kw["account_id"] = self.account_id
         cols = ",".join(kw)
         q = ",".join("?" * len(kw))
         self.db.execute(f"INSERT OR IGNORE INTO signals_seen({cols}) VALUES({q})", list(kw.values()))
@@ -82,6 +134,15 @@ class Store:
                             "OR aligned_entry_utc=? OR status IN ('scheduled', 'running')) ORDER BY id LIMIT 1",
                             (asset, direction, channel_entry_utc, aligned_entry_utc)).fetchone()
         return r[0] if r else None
+
+    def realised_pnl(self, start, end):
+        """P&L of the ladders that finished (any end state) with their aligned entry in [start, end): the Live
+        page's per-day rule, so the daily stop and the page's Today figure agree."""
+        q = ",".join("?" * len(ACTIVE_LADDER_STATES))
+        r = self.db.execute(f"SELECT COALESCE(SUM(pnl), 0) FROM ladders WHERE aligned_entry_utc >= ? AND "
+                            f"aligned_entry_utc < ? AND status NOT IN ({q})",
+                            (start, end, *ACTIVE_LADDER_STATES)).fetchone()
+        return round(r[0] or 0.0, 2)
 
     # orders
     def insert_order(self, **kw):

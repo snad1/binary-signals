@@ -307,6 +307,36 @@ class BotStatus(Base):
     note: Mapped[str | None] = mapped_column(String(300))
     bot_version: Mapped[str | None] = mapped_column(String(32))
     mismatch_since: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Epic 8 phase B: today's (UTC) realised P&L and which daily limit stopped new ladders, if any
+    daily_pnl: Mapped[float | None] = mapped_column(Double)
+    daily_stop: Mapped[str | None] = mapped_column(String(16))
+
+
+class SupervisorToken(Base):
+    """The po-demo supervisor's token on the internal bot API (Epic 8 phase B). It may only list the accounts and
+    get a worker token per switched-on DEMO account. One at a time: a new one replaces the old. SHA-256 only."""
+
+    __tablename__ = "supervisor_tokens"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    created_at: Mapped[datetime] = _now()
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
+class WorkerToken(Base):
+    """The token of the supervisor's worker for one PO account (Epic 8 phase B): the same rights as that account's
+    bot token (config, status, session). Issued to the supervisor on every worker start, which replaces the
+    previous one. SHA-256 only, deleted with the account."""
+
+    __tablename__ = "worker_tokens"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("po_accounts.id", ondelete="CASCADE"), nullable=False,
+                                            unique=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
+    created_at: Mapped[datetime] = _now()
+    last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
 class AuditLog(Base):

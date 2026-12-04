@@ -70,6 +70,30 @@ Dashboard mode (`"settings_source": "dashboard", "dashboard_account_id": N`, opt
   config/money/control version, state, settings source, HALT reason, ladders running and scheduled, a note.
 - `python -m po_demo.bot check` in dashboard mode also pulls the config once and prints its version and counts.
 
+## One worker per account (Epic 8 phase B)
+`config.json`: `"settings_source": "dashboard", "bot_mode": "supervisor"` (default `"bot_mode": "single"`: exactly
+the phase A bot above). The supervisor (`supervisor.py`) reads `secrets/supervisor_token` (written by Snad from the
+dashboard CLI `supervisor-token`, mode 400, never logged) and every `supervisor_poll_s` lists the accounts on the bot
+API:
+- One worker per switched-on DEMO account with a session: an asyncio task running the dashboard-mode bot with its own
+  worker token (held in memory), Pocket Option socket, database, HALT file and config cache. The legacy account
+  (`legacy_account_id`, default 1) keeps `data/` (its rows get `account_id` 1 at start, idempotent); others use
+  `data/accounts/<id>/`. A database recorded for another account is refused (`ForeignDatabase`).
+- Sessions: the legacy account reads `secrets/ssid` with `"session_source": "file"` (default), or the dashboard with
+  `"dashboard"`; every other account fetches its frame from `GET /internal/bot/accounts/{id}/session` with its worker
+  token. The frame stays in memory: never written, never logged (exceptions are logged by type and code line only).
+- Refused and not started: REAL accounts (and the full demo lock still runs per worker), accounts without a session,
+  and a second account on a session fingerprint already in use (a running worker keeps it, otherwise the lowest id).
+- Switched off, deleted, or a new session: the worker drains (no new ladders, running ladders finish) and ends; a new
+  session starts a new worker afterwards. A crash restarts after a back-off of 5 s doubling to 5 min; a worker
+  refused for its session waits until the session changes. A dashboard that cannot be reached changes nothing.
+- Daily loss stop and daily profit target (Money settings, off by default): realised P&L of ladders that finished
+  today (UTC). Once hit, no new ladders until the next UTC day; running ladders finish. Reported to the Live page as
+  `daily_pnl` and `daily_stop`. Only supervisor workers enforce them.
+- Signal dedupe is per account: the same signal is traded by every account that copies its channel, each in its
+  own ladder.
+- `python -m po_demo.bot check` in supervisor mode lists the accounts and what the supervisor would do with each.
+
 ## Demo lock (`guard.py`, no config switch)
 - Start is refused (exit 3) if `data/HALT` exists, the secret frame is not `42["auth",{...,"isDemo":1,...}]`
   with a session, or an endpoint is not `wss://` on `demo-api-eu.po.market` / `try-demo-eu.po.market`.

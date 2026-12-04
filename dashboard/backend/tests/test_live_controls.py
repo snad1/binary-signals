@@ -56,17 +56,32 @@ def data_dir_digest(app):
     return {f: hashlib.sha256(open(os.path.join(d, f), "rb").read()).hexdigest() for f in sorted(os.listdir(d))}
 
 
-def test_live_is_owner_only(auth_app, people):
-    _, _, owner = people["owner"]
+def test_live_is_scoped_to_the_callers_accounts(auth_app, people):
+    """Epic 8 phase B: a user sees and controls only their own accounts (another's answers 404); the owner all."""
+    oid, _, owner = people["owner"]
     aid, _, alice = people["alice"]
-    acc = account(auth_app, aid)
+    mine = account(auth_app, oid, "Snad demo")
+    hers = account(auth_app, aid, "Alice demo")
     assert owner.get(API).status_code == 200
-    for r in (alice.get(API), alice.get(f"{API}/accounts"), alice.get(f"{API}/accounts/{acc}/history"),
-              act(alice, acc, "pause")):
-        assert r.status_code == 403 and r.json()["code"] == "forbidden"
+    assert [r["account_id"] for r in owner.get(f"{API}/accounts").json()] == [mine, hers]
+    assert [r["account_id"] for r in alice.get(f"{API}/accounts").json()] == [hers]
+    assert alice.get(f"{API}/accounts/{hers}/history").status_code == 200
+    assert act(alice, hers, "pause").status_code == 200
+    for r in (alice.get(f"{API}?account_id={mine}"), alice.get(f"{API}/accounts/{mine}/history"),
+              act(alice, mine, "pause")):
+        assert r.status_code == 404 and r.json()["code"] == "not_found"
+    r = alice.get(API)
+    assert r.status_code == 200 and r.json()["account_id"] == hers and r.json()["has_data"] is False
     from conftest import browser
     anon = browser(auth_app)
     assert anon.get(API).status_code == 401 and anon.get(f"{API}/accounts").status_code == 401
+
+
+def test_a_user_without_accounts_gets_no_bot_figures(auth_app, people):
+    _, _, alice = people["alice"]
+    for r in (alice.get(API), alice.get("/api/summary")):
+        assert r.status_code == 403 and r.json()["code"] == "no_accounts"
+    assert alice.get(f"{API}/accounts").json() == []
 
 
 def test_accounts_list_defaults_and_test_balance(auth_app, people):

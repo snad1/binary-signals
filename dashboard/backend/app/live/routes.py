@@ -1,25 +1,28 @@
-"""/api/live: the demo bot's live view and the desired control state per PO account (Epic 6), plus the bot's own
+"""/api/live: the demo bot's live view and the desired control state per PO account (Epic 6), plus the bots' own
 status reports (Epic 8).
 
-Owner only, like the other bot figures: the live bot's data belongs to the owner until each account runs its own
-bot (Epic 8 phase B). Bot data comes from a separate po_demo.db snapshot refreshed at most every
-LIVE_SNAPSHOT_MAX_AGE_S (10 s); the summary keeps its own 60 s copy. The newest signal time comes from the regular
+Since Epic 8 phase B every account has its own bot (a supervisor worker) and its own database, so everything here
+is per account and scoped: the owner sees and controls every account, a user only their own (another user's account
+answers 404). Bot data comes from a separate po_demo.db snapshot per account refreshed at most every
+LIVE_SNAPSHOT_MAX_AGE_S (10 s); the summary keeps its own 60 s copies. The newest signal time comes from the regular
 signals.db snapshot. Controls are recorded in Postgres only; a bot in dashboard mode pulls them (app/botapi).
 """
 import time
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy import case, select
 from sqlalchemy.orm import Session, aliased
 
 from .. import clock
 from ..auth.core import AuthError, audit
-from ..auth.deps import DB, ClientInfo, OwnerAuth, check_recent_2fa, require_owner
+from ..auth.deps import DB, Auth, ClientInfo, UserAuth, check_recent_2fa, owned
+from ..botapi.inuse import duplicates
 from ..botapi.payload import build_config
 from ..models import BotControl, BotStatus, PoAccount, User
 from ..snapshot import Snapshot, SourceUnavailable
 from . import controls
 from . import status as st
+from .data import account_db_path, belongs_to, resolve
 from .schemas import AccountControl, BotLink, ControlIn, ControlState, ControlVersion, LiveOut
 
 router = APIRouter(prefix="/api/live", tags=["live"])
@@ -29,23 +32,32 @@ HEARTBEAT_STALE_S = 120.0
 MISMATCH_WARN_S = 120.0
 
 
-@router.get("", response_model=LiveOut, dependencies=[Depends(require_owner)])
-def live(request: Request) -> LiveOut:
-    """Bot status, running and scheduled ladders, the last finished ones."""
+@router.get("", response_model=LiveOut)
+def live(request: Request, auth: UserAuth,
+         account_id: int | None = Query(None, description="PO account; the owner sees all, a user their own")
+         ) -> LiveOut:
+    """Bot status, running and scheduled ladders, the last finished ones, for one account."""
     settings = request.app.state.settings
-    po: Snapshot = request.app.state.po_live
-    try:
-        po_path = po.get()
-    except SourceUnavailable:
-        raise HTTPException(503, "The bot data is not readable right now; see /api/health") from None
+    target = resolve(request, auth, account_id)
     sig: Snapshot = request.app.state.signals
     try:
         sig_path = sig.get()
     except SourceUnavailable:
         sig_path = None
-    body = st.build(po_path, sig_path, st.halted(settings.po_demo_db), settings.live_stale_after_min * 60.0,
-                    now=time.time())
-    return LiveOut(**body, data_as_of=po.status().snapshot_at,
+    stale_s, now = settings.live_stale_after_min * 60.0, time.time()
+    if target.path is None:
+        return LiveOut(**st.empty(stale_s, now), account_id=target.account_id, has_data=False, data_as_of=None,
+                       signals_as_of=None, max_age_s=settings.live_snapshot_max_age_s)
+    po: Snapshot = request.app.state.po_live_accounts.for_path(target.account_id, target.path)
+    try:
+        po_path = po.get()
+    except SourceUnavailable:
+        raise HTTPException(503, "The bot data is not readable right now; see /api/health") from None
+    if not belongs_to(po_path, target.account_id, settings):
+        return LiveOut(**st.empty(stale_s, now), account_id=target.account_id, has_data=False, data_as_of=None,
+                       signals_as_of=None, max_age_s=po.max_age_s)
+    body = st.build(po_path, sig_path, st.halted(target.path), stale_s, now=now)
+    return LiveOut(**body, account_id=target.account_id, has_data=True, data_as_of=po.status().snapshot_at,
                    signals_as_of=sig.status().snapshot_at if sig_path else None, max_age_s=po.max_age_s)
 
 
@@ -64,6 +76,7 @@ def _bot_link(db: Session, a: PoAccount) -> BotLink | None:
     in_sync = row.applied_version == latest["version"]
     since = None if in_sync else (row.mismatch_since or row.received_at)
     age = max(0.0, (now - row.received_at).total_seconds())
+    money = latest["money"]["values"]
     return BotLink(
         received_at=row.received_at, heartbeat_age_s=age, heartbeat_stale=age > HEARTBEAT_STALE_S,
         connected=row.connected, demo_verified=row.demo_verified, balance=row.balance, state=row.state,
@@ -72,22 +85,28 @@ def _bot_link(db: Session, a: PoAccount) -> BotLink | None:
         version_warning=since is not None and (now - since).total_seconds() > MISMATCH_WARN_S,
         applied_money_version=row.applied_money_version, latest_money_version=latest["money"]["version"],
         applied_control_version=row.applied_control_version, running=row.running, scheduled=row.scheduled,
-        note=row.note, bot_version=row.bot_version)
+        note=row.note, bot_version=row.bot_version, daily_pnl=row.daily_pnl, daily_stop=row.daily_stop,
+        daily_loss_stop=money.get("daily_loss_stop"), daily_profit_target=money.get("daily_profit_target"))
 
 
-def _out(db: Session, a: PoAccount, email: str) -> AccountControl:
+def _out(db: Session, a: PoAccount, email: str, dups: dict[int, int] | None = None,
+         has_data: bool | None = None) -> AccountControl:
     row = controls.latest(db, a.id)
     ok = bool(a.last_test_ok)
+    dups = duplicates(db) if dups is None else dups
     return AccountControl(
         account_id=a.id, label=a.label, kind=a.kind, enabled=a.enabled, user_email=email,
         balance=a.last_test_balance if ok else None, balance_at=a.last_test_at if ok else None,
         version=row.version if row else 0, state=ControlState(**controls.state(row)),
         updated_at=row.created_at if row else None, updated_by=_email(db, row.created_by) if row else None,
-        applied_at=row.applied_at if row else None, bot=_bot_link(db, a))
+        applied_at=row.applied_at if row else None, bot=_bot_link(db, a), duplicate_of=dups.get(a.id),
+        has_data=has_data)
 
 
-def _load(db: Session, account_id: int, lock: bool = False) -> tuple[PoAccount, str]:
-    q = select(PoAccount, User.email).join(User, User.id == PoAccount.user_id).where(PoAccount.id == account_id)
+def _load(db: Session, auth: Auth, account_id: int, lock: bool = False) -> tuple[PoAccount, str]:
+    """The account with its owner's email, or 404 (also for another user's account, so ids reveal nothing)."""
+    q = owned(select(PoAccount, User.email).join(User, User.id == PoAccount.user_id)
+              .where(PoAccount.id == account_id), PoAccount, auth.user)
     row = db.execute(q.with_for_update(of=PoAccount) if lock else q).first()
     if row is None:
         raise AuthError(404, "not_found", "No such Pocket Option account.")
@@ -95,12 +114,15 @@ def _load(db: Session, account_id: int, lock: bool = False) -> tuple[PoAccount, 
 
 
 @router.get("/accounts", response_model=list[AccountControl])
-def accounts(auth: OwnerAuth, db: DB) -> list[AccountControl]:
-    """Every PO account with its desired control state; the owner's own accounts first."""
+def accounts(request: Request, auth: UserAuth, db: DB) -> list[AccountControl]:
+    """The caller's PO accounts (the owner: every account, the owner's own first) with the desired control state
+    and the bot's last report: one row per account on the Live page."""
+    settings = request.app.state.settings
     mine = case((PoAccount.user_id == auth.user.id, 0), else_=1)
-    rows = db.execute(select(PoAccount, User.email).join(User, User.id == PoAccount.user_id)
-                      .order_by(mine, PoAccount.id)).all()
-    return [_out(db, a, email) for a, email in rows]
+    rows = db.execute(owned(select(PoAccount, User.email).join(User, User.id == PoAccount.user_id), PoAccount,
+                            auth.user).order_by(mine, PoAccount.id)).all()
+    dups = duplicates(db)
+    return [_out(db, a, email, dups, account_db_path(settings, a.id) is not None) for a, email in rows]
 
 
 def _plain(v):
@@ -108,12 +130,12 @@ def _plain(v):
 
 
 @router.post("/accounts/{account_id}/control", response_model=AccountControl)
-def set_control(account_id: int, body: ControlIn, request: Request, auth: OwnerAuth, db: DB,
+def set_control(account_id: int, body: ControlIn, request: Request, auth: UserAuth, db: DB,
                 client: ClientInfo) -> AccountControl:
-    """Records a pause / resume / stop-after-current / clear-HALT request as the account's next version.
-    Step-up 2FA for resume and clear-HALT, and for every action on a REAL account. Repeating the current state
-    writes nothing."""
-    a, email = _load(db, account_id, lock=True)
+    """Records a pause / resume / stop-after-current / clear-HALT request as the account's next version (own
+    accounts; the owner any). Step-up 2FA for resume and clear-HALT, and for every action on a REAL account.
+    Repeating the current state writes nothing."""
+    a, email = _load(db, auth, account_id, lock=True)
     step_up_at = None
     if controls.needs_step_up(body.action, a.kind):
         check_recent_2fa(auth)
@@ -124,7 +146,8 @@ def set_control(account_id: int, body: ControlIn, request: Request, auth: OwnerA
     if controls.is_noop(old, new, body.action):
         return _out(db, a, email)
     row = controls.add_version(db, a.id, body.action, new, auth.user.id, step_up_at)
-    halt_present = st.halted(request.app.state.settings.po_demo_db)
+    path = account_db_path(request.app.state.settings, a.id)
+    halt_present = bool(path) and st.halted(path)
     audit(db, f"bot_control_{body.action}", client, auth.user.id, account=a.id, kind=a.kind, account_user=a.user_id,
           version=row.version, halt_file_present=halt_present,
           before={k: _plain(v) for k, v in old.items()}, after={k: _plain(v) for k, v in new.items()})
@@ -133,9 +156,9 @@ def set_control(account_id: int, body: ControlIn, request: Request, auth: OwnerA
 
 
 @router.get("/accounts/{account_id}/history", response_model=list[ControlVersion])
-def history(account_id: int, auth: OwnerAuth, db: DB) -> list[ControlVersion]:
+def history(account_id: int, auth: UserAuth, db: DB) -> list[ControlVersion]:
     """Every recorded control request, newest first."""
-    a, _ = _load(db, account_id)
+    a, _ = _load(db, auth, account_id)
     by = aliased(User)
     rows = db.execute(select(BotControl, by.email).outerjoin(by, by.id == BotControl.created_by)
                       .where(BotControl.account_id == a.id).order_by(BotControl.version.desc())).all()

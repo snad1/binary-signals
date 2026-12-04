@@ -1,8 +1,10 @@
-"""/internal/bot: the demo bot pulls its config and pushes its status (Epic 8 phase A).
+"""/internal/bot: the demo bot pulls its config and pushes its status (Epic 8 phase A); supervisor workers also fetch
+their account's session, and the supervisor lists the accounts and gets worker tokens (phase B).
 
 Only the internal app (app/botapi/app.py, loopback port) mounts this router. Every call carries
 `Authorization: Bearer <bot token>`; the token is looked up by its SHA-256 and must belong to the account in the
-path (another account answers 403 `wrong_account`). No cookies, no browser: CSRF does not apply.
+path (another account answers 403 `wrong_account`). A worker token has the same rights as the account's bot token;
+the supervisor token reaches only the /supervisor routes. No cookies, no browser: CSRF does not apply.
 """
 import json
 import math
@@ -11,13 +13,14 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, field_validator
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from .. import clock
-from ..auth.core import AuthError
+from ..auth.core import AuthError, audit
 from ..auth.deps import DB
-from ..models import BotControl, BotStatus, BotToken, PoAccount
+from ..models import BotControl, BotStatus, BotToken, PoAccount, SupervisorToken, WorkerToken
 from . import tokens
+from .inuse import session_in_use
 from .payload import build_config
 
 router = APIRouter(prefix="/internal/bot", tags=["bot"])
@@ -27,7 +30,7 @@ def bot_auth(request: Request, account_id: int, db: DB) -> PoAccount:
     scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
     if scheme.lower() != "bearer" or not token.strip():
         raise AuthError(401, "bot_token_missing", "A bot token is required.")
-    row: BotToken | None = tokens.find(db, token.strip())
+    row: BotToken | WorkerToken | None = tokens.find(db, token.strip())
     if row is None:
         raise AuthError(401, "bot_token_invalid", "This bot token is not valid.")
     if row.account_id != account_id:
@@ -35,6 +38,7 @@ def bot_auth(request: Request, account_id: int, db: DB) -> PoAccount:
     account = db.get(PoAccount, account_id)
     if account is None:
         raise AuthError(404, "not_found", "No such Pocket Option account.")
+    request.state.bot_token_kind = "worker" if isinstance(row, WorkerToken) else "bot"
     now = clock.now()
     if row.last_used_at is None or (now - row.last_used_at).total_seconds() >= 60:
         row.last_used_at = now
@@ -65,8 +69,10 @@ class StatusIn(BaseModel):
     scheduled: int | None = Field(None, ge=0)
     note: str | None = Field(None, max_length=300)
     bot_version: str | None = Field(None, max_length=32)
+    daily_pnl: float | None = None
+    daily_stop: Literal["loss_stop", "profit_target"] | None = None
 
-    @field_validator("heartbeat_utc", "balance")
+    @field_validator("heartbeat_utc", "balance", "daily_pnl")
     @classmethod
     def _finite(cls, v: float | None) -> float | None:
         if v is not None and not math.isfinite(v):
@@ -114,3 +120,90 @@ def status(account_id: int, body: StatusIn, account: BotAccount, db: DB) -> Stat
                                             BotControl.applied_at.is_(None)).values(applied_at=now))
     db.commit()
     return StatusOut(ok=True, latest_version=latest, received_at=now)
+
+
+NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
+
+
+@router.get("/accounts/{account_id}/session")
+def session(account_id: int, request: Request, account: BotAccount, db: DB) -> Response:
+    """The account's session frame, decrypted for its own bot or worker token only (Epic 8 phase B). Refused for a
+    REAL account, a switched-off one, one without a session, and while another account's bot is connected on the
+    same session (one socket per session). Never cached (no-store), never logged; every hand-out is audited
+    (without the frame)."""
+    box = request.app.state.po_box
+    if box is None:
+        raise AuthError(503, "session_unavailable", "The bot API cannot decrypt sessions: DASHBOARD_SECRET_KEY is "
+                                                    "not set for it.")
+    if account.kind != "demo":
+        raise AuthError(403, "real_refused", "This is a REAL account: the demo bot never gets its session.")
+    if not account.enabled:
+        raise AuthError(409, "disabled", "This account is switched off.")
+    if account.session_enc is None:
+        raise AuthError(409, "no_session", "This account has no session.")
+    if session_in_use(db, account.session_fingerprint, exclude=account.id) is not None:
+        raise AuthError(409, "duplicate_session", "Another account's bot is connected on the same session.")
+    frame = box.decrypt(account.session_enc)
+    audit(db, "bot_session_fetched", None, None, account=account.id, kind=account.kind, account_user=account.user_id,
+          via=request.state.bot_token_kind)
+    db.commit()
+    return Response(json.dumps({"frame": frame, "fingerprint": account.session_fingerprint}),
+                    media_type="application/json", headers=NO_STORE)
+
+
+def supervisor_auth(request: Request, db: DB) -> SupervisorToken:
+    scheme, _, token = (request.headers.get("authorization") or "").partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        raise AuthError(401, "bot_token_missing", "A supervisor token is required.")
+    row = tokens.find_supervisor(db, token.strip())
+    if row is None:
+        raise AuthError(401, "bot_token_invalid", "This supervisor token is not valid.")
+    now = clock.now()
+    if row.last_used_at is None or (now - row.last_used_at).total_seconds() >= 60:
+        row.last_used_at = now
+        db.commit()
+    return row
+
+
+Supervisor = Annotated[SupervisorToken, Depends(supervisor_auth)]
+
+
+class SupervisorAccount(BaseModel):
+    id: int
+    kind: str
+    enabled: bool
+    has_session: bool
+    session_fingerprint: str | None
+
+
+class SupervisorAccounts(BaseModel):
+    accounts: list[SupervisorAccount]
+
+
+@router.get("/supervisor/accounts", response_model=SupervisorAccounts)
+def supervisor_accounts(_: Supervisor, db: DB) -> SupervisorAccounts:
+    """Every PO account with what the supervisor needs to decide which to run: kind, switch, whether it has a
+    session and its fingerprint (a SHA-256, never the session)."""
+    rows = db.scalars(select(PoAccount).order_by(PoAccount.id))
+    return SupervisorAccounts(accounts=[SupervisorAccount(
+        id=a.id, kind=a.kind, enabled=a.enabled, has_session=a.session_enc is not None,
+        session_fingerprint=a.session_fingerprint if a.session_enc is not None else None) for a in rows])
+
+
+@router.post("/supervisor/accounts/{account_id}/worker-token")
+def worker_token(account_id: int, _: Supervisor, db: DB) -> Response:
+    """A fresh worker token for a switched-on DEMO account with a session (the previous one stops working).
+    REAL accounts are refused. Audited without the token."""
+    account = db.get(PoAccount, account_id, with_for_update=True)
+    if account is None:
+        raise AuthError(404, "not_found", "No such Pocket Option account.")
+    if account.kind != "demo":
+        raise AuthError(403, "real_refused", "This is a REAL account: the demo bot never runs it.")
+    if not account.enabled:
+        raise AuthError(409, "disabled", "This account is switched off.")
+    if account.session_enc is None:
+        raise AuthError(409, "no_session", "This account has no session.")
+    token = tokens.issue_worker(db, account)
+    audit(db, "worker_token_issued", None, None, account=account.id, kind=account.kind, account_user=account.user_id)
+    db.commit()
+    return Response(json.dumps({"token": token}), media_type="application/json", headers=NO_STORE)

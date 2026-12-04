@@ -28,6 +28,11 @@ HALT_EXIT = 3   # demo guard tripped or secret refused: needs Snad, systemd must
 AUTH_EXIT = 4   # server refused the session: the secret frame must be refreshed by hand
 
 SETTINGS_SOURCES = ("file", "dashboard")
+# Epic 8 phase B: "single" = one bot as before; "supervisor" = one worker per switched-on DEMO account.
+BOT_MODES = ("single", "supervisor")
+# Where the supervisor's worker for the legacy account (the one whose data lives in <root>/data) gets its session:
+# the old secrets/ssid file, or the dashboard. Every other account always uses the dashboard.
+SESSION_SOURCES = ("file", "dashboard")
 # The dashboard's internal bot API is published on loopback only (compose: 127.0.0.1:9502).
 DEFAULT_DASHBOARD_URL = "http://127.0.0.1:9502"
 # Money keys the dashboard sets in dashboard mode. In file mode config.json never sets the first four: they keep
@@ -92,10 +97,33 @@ class Settings:
     dashboard_poll_s: float = 30.0
     dashboard_status_s: float = 30.0
     dashboard_timeout_s: float = 10.0
+    # Epic 8 phase B. The legacy account's rows and HALT file live in <root>/data (today's bot); a worker for any
+    # other account gets <root>/data/accounts/<id>. Daily limits are set only for supervisor workers.
+    bot_mode: str = "single"
+    legacy_account_id: int = 1
+    session_source: str = "file"
+    supervisor_poll_s: float = 30.0
+    worker_restart_min_s: float = 5.0
+    worker_restart_max_s: float = 300.0
+    daily_loss_stop: float | None = None
+    daily_profit_target: float | None = None
+    data_root: str = ""
 
     @property
     def data_dir(self):
-        return os.path.join(self.root, "data")
+        return self.data_root or os.path.join(self.root, "data")
+
+    @property
+    def account_id(self):
+        """The PO account this bot's database belongs to: the dashboard account in dashboard mode, else the
+        legacy account (1 on the live server)."""
+        if self.settings_source == "dashboard" and self.dashboard_account_id:
+            return self.dashboard_account_id
+        return self.legacy_account_id
+
+    @property
+    def supervisor_token_path(self):
+        return os.path.join(self.root, "secrets", "supervisor_token")
 
     @property
     def secret_path(self):
@@ -119,8 +147,9 @@ class Settings:
 
     def apply(self, cfg):
         """Apply a config dict (keys: channels, exposure_cap, min_entry_payout_pct, max_ladder_cost,
-        min_running_payout_pct, hold_below_pct, hold_max_s, signals_db, and the Epic 8 keys settings_source,
-        dashboard_url, dashboard_account_id). Base stake, expiry, Martingale depth and the payout floor are not read
+        min_running_payout_pct, hold_below_pct, hold_max_s, signals_db, the Epic 8 keys settings_source,
+        dashboard_url, dashboard_account_id, and the phase B keys bot_mode, legacy_account_id, session_source).
+        Base stake, expiry, Martingale depth and the payout floor are not read
         from config.json (their defaults are what the bot has always used); only dashboard mode sets them.
         Demo hosts are not configurable."""
         if cfg.get("channels"):
@@ -137,14 +166,22 @@ class Settings:
             self.dashboard_url = str(cfg["dashboard_url"]).strip()
         if cfg.get("dashboard_account_id") is not None:
             self.dashboard_account_id = int(cfg["dashboard_account_id"])
+        if cfg.get("bot_mode"):
+            self.bot_mode = str(cfg["bot_mode"]).strip().lower()
+        if cfg.get("legacy_account_id") is not None:
+            self.legacy_account_id = int(cfg["legacy_account_id"])
+        if cfg.get("session_source"):
+            self.session_source = str(cfg["session_source"]).strip().lower()
         return self
 
-    def with_dashboard(self, channels, money):
+    def with_dashboard(self, channels, money, daily=(None, None)):
         """A NEW Settings with the dashboard's channels and money keys (po_demo.money_rules.to_po_config units)
-        over this one. The original is left untouched, so a ladder holding it keeps its settings."""
+        over this one, plus the daily (loss stop, profit target). The original is left untouched, so a ladder
+        holding it keeps its settings."""
         out = dataclasses.replace(self, channels=dict(channels))
         for key in DASHBOARD_MONEY_KEYS:
             setattr(out, key, int(money[key]) if key in ("expiry_s", "max_level") else float(money[key]))
+        out.daily_loss_stop, out.daily_profit_target = (None if v is None else float(v) for v in daily)
         return out
 
     @classmethod

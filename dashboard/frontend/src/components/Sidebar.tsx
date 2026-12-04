@@ -10,8 +10,8 @@ import { IconCoins, IconHealth, IconList, IconLive, IconOverview, IconShield, Ic
 type Item = { href: string; label: string; icon: ComponentType<SVGProps<SVGSVGElement>>; owner?: boolean };
 
 const ITEMS: Item[] = [
-  { href: "/", label: "Overview", icon: IconOverview },   // owner-only data until Epic 3; others see a note
-  { href: "/live", label: "Live", icon: IconLive },   // owner-only data until Epic 8; others see a note
+  { href: "/", label: "Overview", icon: IconOverview },   // per PO account: the owner sees all, a user their own
+  { href: "/live", label: "Live", icon: IconLive },   // per PO account, scoped the same way (Epic 8 phase B)
   { href: "/po-accounts", label: "PO accounts", icon: IconWallet },
   { href: "/money", label: "Money", icon: IconCoins },
   { href: "/channels", label: "Channels", icon: IconSignal },

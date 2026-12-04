@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { AccountControl, BotLink, Live, Me } from "@/lib/api";
 
-import { EPIC8_NOTE, LiveClient, POLL_MS, clockTime, countdown, shortVersion } from "./LiveClient";
+import { EPIC8_NOTE, LiveClient, POLL_MS, clockTime, countdown, liveUrl, shortVersion } from "./LiveClient";
 import { StepUpProvider } from "./StepUpDialog";
 
 const me = (role: "owner" | "user"): Me => ({ id: 1, email: "owner@x.io", role, stage: "full", last_2fa_at: null, recovery_codes_left: 10 });
@@ -152,9 +152,9 @@ function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
-type Opts = { role?: "owner" | "user"; status?: Partial<Live["status"]>; stepUp?: boolean; bot?: BotLink | null };
+type Opts = { role?: "owner" | "user"; status?: Partial<Live["status"]>; stepUp?: boolean; bot?: BotLink | null; extra?: AccountControl[]; accounts?: AccountControl[] | null };
 
-function setup({ role = "owner", status = {}, stepUp = false, bot = null }: Opts = {}) {
+function setup({ role = "owner", status = {}, stepUp = false, bot = null, extra = [], accounts = null }: Opts = {}) {
   const calls: { method: string; url: string; body: unknown }[] = [];
   let state = control({ bot });
   let steppedUp = false;
@@ -165,9 +165,9 @@ function setup({ role = "owner", status = {}, stepUp = false, bot = null }: Opts
       const body = init?.body ? JSON.parse(String(init.body)) : undefined;
       calls.push({ method, url, body });
       if (url === "/api/auth/me") return json(200, me(role));
-      if (url === "/api/live") return json(200, live(Date.now() / 1000, status));
-      if (url === "/api/live/accounts") return json(200, [state]);
-      if (url === "/api/live/accounts/7/history") return json(200, []);
+      if (url === "/api/live" || url.startsWith("/api/live?")) return json(200, live(Date.now() / 1000, status));
+      if (url === "/api/live/accounts") return json(200, accounts ?? [state, ...extra]);
+      if (url === "/api/live/accounts/7/history" || url === "/api/live/accounts/8/history") return json(200, []);
       if (url === "/api/auth/step-up") {
         steppedUp = true;
         return json(200, { ok: true });
@@ -189,7 +189,7 @@ function setup({ role = "owner", status = {}, stepUp = false, bot = null }: Opts
       </StepUpProvider>
     </QueryClientProvider>,
   );
-  return { calls, liveCalls: () => calls.filter((c) => c.url === "/api/live").length, posts: () => calls.filter((c) => c.method === "POST") };
+  return { calls, liveCalls: () => calls.filter((c) => c.url === "/api/live" || c.url.startsWith("/api/live?")).length, posts: () => calls.filter((c) => c.method === "POST") };
 }
 
 afterEach(() => {
@@ -211,7 +211,8 @@ describe("countdown", () => {
 describe("LiveClient", () => {
   it("shows status, ladders with countdown, next level cost, recent ladders and the data time", async () => {
     setup();
-    const table = await screen.findByRole("table", { name: "Running ladders" });
+    // the ladders load after the account list (two round trips), so allow for a busy machine
+    const table = await screen.findByRole("table", { name: "Running ladders" }, { timeout: 4000 });
     const row = within(table).getByTestId("ladder-1");
     expect(within(row).getByText("MG3")).toBeTruthy();
     expect(within(row).getByText("$10.31")).toBeTruthy();
@@ -253,10 +254,56 @@ describe("LiveClient", () => {
     expect(screen.getByText(/Stale: no bot activity for 15 minutes/)).toBeTruthy();
   });
 
-  it("non-owners see a note and never load the bot data", async () => {
-    const { liveCalls } = setup({ role: "user" });
-    expect(await screen.findByText(/for the owner only until each Pocket Option account runs its own bot/)).toBeTruthy();
+  it("a user with no PO account sees a note and never loads bot data", async () => {
+    const { liveCalls } = setup({ role: "user", accounts: [] });
+    expect(await screen.findByText(/Add a Pocket Option account to see its bot here/)).toBeTruthy();
     expect(liveCalls()).toBe(0);
+  });
+
+  it("a user with their own account sees its row and its figures, without the owner's user column", async () => {
+    const { calls } = setup({ role: "user", accounts: [control({ account_id: 8, label: "Alice demo", user_email: "alice@x.io", bot: botLink({ daily_pnl: 2.5 }) })] });
+    const row = await screen.findByTestId("bot-row-8");
+    expect(within(row).getByText("Alice demo")).toBeTruthy();
+    expect(within(row).queryByText("alice@x.io")).toBeNull();
+    expect(within(row).getByText("+$2.50")).toBeTruthy();
+    await screen.findByRole("table", { name: "Running ladders" });
+    expect(calls.some((c) => c.url === "/api/live?account_id=8")).toBe(true);
+    expect(calls.some((c) => c.url === "/api/live")).toBe(false);
+  });
+
+  it("shows one bot row per account and switches the ladders to the account picked", async () => {
+    const other = control({
+      account_id: 8,
+      label: "Second demo",
+      user_email: "bob@x.io",
+      bot: botLink({ state: "paused", daily_stop: "loss_stop", daily_pnl: -3.18, daily_loss_stop: 3, running: 0 }),
+    });
+    const dup = control({ account_id: 9, label: "Copy", duplicate_of: 7 });
+    const off = control({ account_id: 10, label: "Off one", enabled: false });
+    const { calls } = setup({ bot: botLink(), extra: [other, dup, off] });
+    const bots = await screen.findByRole("table", { name: "Bots" });
+    expect(within(bots).getAllByRole("row")).toHaveLength(5);
+    const first = within(bots).getByTestId("bot-row-7");
+    expect(within(first).getByText("running")).toBeTruthy();
+    expect(within(first).getByText("owner@x.io")).toBeTruthy();
+    const second = within(bots).getByTestId("bot-row-8");
+    expect(within(second).getByText("paused")).toBeTruthy();
+    expect(within(second).getByText("daily loss stop hit")).toBeTruthy();
+    expect(within(second).getByText("-$3.18")).toBeTruthy();
+    expect(within(within(bots).getByTestId("bot-row-9")).getByText("same session as account 7: not run")).toBeTruthy();
+    expect(within(within(bots).getByTestId("bot-row-10")).getByText("switched off")).toBeTruthy();
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/live?account_id=7")).toBe(true));
+    fireEvent.click(within(second).getByRole("button", { name: "Show" }));
+    await waitFor(() => expect(calls.some((c) => c.url === "/api/live?account_id=8")).toBe(true));
+    expect(screen.getByTestId("shown-account").textContent).toBe("Second demo");
+    const panel = await screen.findByTestId("bot-link");
+    expect(within(panel).getByTestId("daily").textContent).toBe("-$3.18 today (loss stop $3.00, target off)");
+    expect(within(panel).getByText(/Daily loss stop hit: no new ladders until the next UTC day/)).toBeTruthy();
+  });
+
+  it("builds the per-account live URL", () => {
+    expect(liveUrl(null)).toBe("/api/live");
+    expect(liveUrl(8)).toBe("/api/live?account_id=8");
   });
 
   it("pause is sent straight away and recorded with the Epic 8 note", async () => {

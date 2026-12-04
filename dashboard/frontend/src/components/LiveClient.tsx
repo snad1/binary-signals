@@ -172,6 +172,78 @@ export function shortVersion(v: string | null): string {
   return v ? v.slice(0, 8) : "none";
 }
 
+/** Today's P&L with the daily limits in force, e.g. "-$3.18 today (loss stop $3.00, target off)". */
+export function dailyText(bot: BotLink): string {
+  const limit = (x: number | null | undefined) => (x === null || x === undefined ? "off" : money(x));
+  return `${signedMoney(bot.daily_pnl ?? null)} today (loss stop ${limit(bot.daily_loss_stop)}, target ${limit(bot.daily_profit_target)})`;
+}
+
+const DAILY_LABEL = { loss_stop: "daily loss stop hit", profit_target: "daily profit target hit" } as const;
+
+/** One row per PO account the caller may see (Epic 8 phase B: one worker per account), with its bot's last
+ *  report and a button to show that account below. */
+export function BotRows({ accounts, picked, onPick, nowMs, showUser }: { accounts: AccountControl[]; picked: number | null; onPick: (id: number) => void; nowMs: number; showUser: boolean }) {
+  return (
+    <Panel title="Bots">
+      <div className="overflow-x-auto">
+        <table className="w-full" aria-label="Bots">
+          <thead>
+            <tr>
+              <th className={th}>Account</th>
+              <th className={th}>Bot</th>
+              <th className={th}>Link</th>
+              <th className={`${th} text-right`}>Heartbeat</th>
+              <th className={`${th} text-right`}>Today</th>
+              <th className={`${th} text-right`}>Ladders</th>
+              <th className={th}>
+                <span className="sr-only">Show</span>
+              </th>
+            </tr>
+          </thead>
+          <tbody>
+            {accounts.map((a) => {
+              const b = a.bot;
+              return (
+                <tr key={a.account_id} className="border-t border-border-subtle" data-testid={`bot-row-${a.account_id}`}>
+                  <td className={td}>
+                    <div className="font-semibold">
+                      {a.label} <Tag tone={a.kind === "real" ? "danger" : "primary"}>{a.kind.toUpperCase()}</Tag>
+                    </div>
+                    {showUser ? <div className="text-p2 text-muted">{a.user_email}</div> : null}
+                  </td>
+                  <td className={td}>
+                    <span className="flex flex-wrap gap-1">
+                      {!a.enabled ? (
+                        <Tag tone="neutral">switched off</Tag>
+                      ) : a.duplicate_of ? (
+                        <Tag tone="warning">same session as account {a.duplicate_of}: not run</Tag>
+                      ) : b ? (
+                        <Tag tone={b.state === "running" ? "success" : b.state === "halted" ? "danger" : "warning"}>{b.state}</Tag>
+                      ) : (
+                        <Tag tone="neutral">no report yet</Tag>
+                      )}
+                      {b?.daily_stop ? <Tag tone="warning">{DAILY_LABEL[b.daily_stop]}</Tag> : null}
+                    </span>
+                  </td>
+                  <td className={td}>{b ? `${b.connected ? "connected" : "not connected"}, ${b.demo_verified ? "demo verified" : "demo not verified"}` : "-"}</td>
+                  <td className={num}>{b ? ago(b.received_at, nowMs) : "-"}</td>
+                  <td className={`${num} ${b?.daily_pnl ? (b.daily_pnl > 0 ? "text-success" : "text-danger") : ""}`}>{b ? signedMoney(b.daily_pnl ?? null) : "-"}</td>
+                  <td className={num}>{b ? `${b.running ?? "-"} / ${b.scheduled ?? "-"}` : "-"}</td>
+                  <td className={td}>
+                    <Button variant="secondary" aria-pressed={picked === a.account_id} disabled={picked === a.account_id} onClick={() => onPick(a.account_id)}>
+                      {picked === a.account_id ? "Shown" : "Show"}
+                    </Button>
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
+  );
+}
+
 /** The bot's own reports for the picked account (Epic 8): connection, demo proof, heartbeat, and whether it runs
  *  the newest saved settings. Warns when it has run another version for more than 2 minutes. */
 export function BotLinkPanel({ bot, nowMs }: { bot: BotLink | null; nowMs: number }) {
@@ -217,7 +289,18 @@ export function BotLinkPanel({ bot, nowMs }: { bot: BotLink | null; nowMs: numbe
               {bot.running ?? "-"} running, {bot.scheduled ?? "-"} scheduled
             </dd>
           </div>
+          <div>
+            <dt className="inline text-muted">Daily limits: </dt>
+            <dd className="inline" data-testid="daily">
+              {dailyText(bot)}
+            </dd>
+          </div>
         </dl>
+        {bot.daily_stop ? (
+          <Alert tone="warning">
+            {bot.daily_stop === "loss_stop" ? "Daily loss stop hit" : "Daily profit target hit"}: no new ladders until the next UTC day; running ladders finish.
+          </Alert>
+        ) : null}
         {bot.heartbeat_stale ? <Alert tone="warning">No report from the bot since {when(bot.received_at)}: it is not running or cannot reach the dashboard.</Alert> : null}
         {bot.version_warning ? (
           <Alert tone="warning">
@@ -253,7 +336,7 @@ function History({ accountId }: { accountId: number }) {
   );
 }
 
-function Controls({ accounts, picked, setPicked, halted }: { accounts: AccountControl[]; picked: AccountControl; setPicked: (id: number) => void; halted: boolean }) {
+function Controls({ picked, halted }: { picked: AccountControl; halted: boolean }) {
   const qc = useQueryClient();
   const [confirm, setConfirm] = useState<ControlAction | null>(null);
   const [busy, setBusy] = useState(false);
@@ -286,30 +369,12 @@ function Controls({ accounts, picked, setPicked, halted }: { accounts: AccountCo
     <Panel title="Controls">
       <div className="flex flex-col gap-4">
         <Alert tone="warning">{EPIC8_NOTE}</Alert>
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="flex flex-col gap-1.5">
-            <label htmlFor="live-account" className="text-p3 text-fg">
-              Account
-            </label>
-            <select
-              id="live-account"
-              value={picked.account_id}
-              onChange={(e) => setPicked(Number(e.target.value))}
-              className="h-11 min-w-64 rounded-md border border-border bg-sunken px-3 text-p1 text-fg"
-            >
-              {accounts.map((a) => (
-                <option key={a.account_id} value={a.account_id}>
-                  {a.label} ({a.kind.toUpperCase()}, {a.user_email})
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="flex flex-wrap items-center gap-2 pb-2" aria-label="Desired state">
-            <Tag tone={isReal ? "danger" : "primary"}>{picked.kind.toUpperCase()}</Tag>
-            <Tag tone={st.new_ladders === "paused" ? "warning" : "success"}>{st.new_ladders === "paused" ? "new ladders paused" : "new ladders allowed"}</Tag>
-            {st.stop_after_current ? <Tag tone="warning">stop after current ladders</Tag> : null}
-            {st.halt_clear_requested_at ? <Tag tone="neutral">HALT clear asked {when(st.halt_clear_requested_at)}</Tag> : null}
-          </div>
+        <div className="flex flex-wrap items-center gap-2" aria-label="Desired state">
+          <span className="text-p3 font-semibold">{picked.label}</span>
+          <Tag tone={isReal ? "danger" : "primary"}>{picked.kind.toUpperCase()}</Tag>
+          <Tag tone={st.new_ladders === "paused" ? "warning" : "success"}>{st.new_ladders === "paused" ? "new ladders paused" : "new ladders allowed"}</Tag>
+          {st.stop_after_current ? <Tag tone="warning">stop after current ladders</Tag> : null}
+          {st.halt_clear_requested_at ? <Tag tone="neutral">HALT clear asked {when(st.halt_clear_requested_at)}</Tag> : null}
         </div>
         <div className="flex flex-wrap gap-2">
           <Button variant="secondary" disabled={busy || st.new_ladders === "paused"} onClick={() => click("pause")}>
@@ -395,37 +460,40 @@ function RecentTable({ data }: { data: Live }) {
   );
 }
 
-/** Live page (owner only until Epic 8 phase B): bot status, running and scheduled ladders with countdowns and the
- *  next level's cost, the bot's own reports, recent ladders, and the desired control state per PO account. Polls
- *  every 10 s. */
+/** The Live page's request for one account's data; without an account (owner, none in the dashboard yet) the
+ *  backend serves the legacy bot database as before. */
+export function liveUrl(accountId: number | null): string {
+  return accountId === null ? "/api/live" : `/api/live?account_id=${accountId}`;
+}
+
+/** Live page (Epic 8 phase B: one bot per PO account): a row per account the caller may see (the owner: all, a user:
+ *  their own), then for the picked account its status, running and scheduled ladders with countdowns and the next
+ *  level's cost, the bot's own reports, its controls and its recent ladders. Polls every 10 s. */
 export function LiveClient() {
   const me = useMe();
   const isOwner = me.data?.role === "owner";
   const now = useNow();
   const [pickedId, setPickedId] = useState<number | null>(null);
-  const live = useQuery({
-    queryKey: ["live"],
-    queryFn: ({ signal }) => getJson<Live>("/api/live", signal),
-    refetchInterval: POLL_MS,
-    enabled: isOwner,
-  });
   const accounts = useQuery({
     queryKey: ["live-accounts"],
     queryFn: ({ signal }) => getJson<AccountControl[]>("/api/live/accounts", signal),
     refetchInterval: POLL_MS * 3,
-    enabled: isOwner,
+    enabled: Boolean(me.data),
+  });
+  const accs = accounts.data ?? [];
+  const picked = accs.find((a) => a.account_id === pickedId) ?? accs[0] ?? null;
+  const pickedKey = picked ? picked.account_id : null;
+  const live = useQuery({
+    queryKey: ["live", pickedKey],
+    queryFn: ({ signal }) => getJson<Live>(liveUrl(pickedKey), signal),
+    refetchInterval: POLL_MS,
+    enabled: Boolean(me.data) && accounts.isSuccess && (picked !== null || isOwner),
   });
 
   if (!me.data) return <p className="rounded-md border border-border-subtle bg-surface p-4 text-p1 text-muted">Loading the live view</p>;
-  if (!isOwner)
-    return (
-      <Alert tone="warning">
-        The live bot view is for the owner only until each Pocket Option account runs its own bot (Epic 8).
-      </Alert>
-    );
+  if (accounts.isSuccess && accs.length === 0 && !isOwner)
+    return <Alert tone="warning">Add a Pocket Option account to see its bot here: each account runs its own demo bot.</Alert>;
 
-  const accs = accounts.data ?? [];
-  const picked = accs.find((a) => a.account_id === pickedId) ?? accs[0] ?? null;
   const data = live.data;
   // countdowns run on the server's clock, so a browser clock that is off does not shift them
   const skewMs = data ? data.generated_at * 1000 - live.dataUpdatedAt : 0;
@@ -433,13 +501,20 @@ export function LiveClient() {
 
   return (
     <div className="flex flex-col gap-5">
+      {accs.length ? <BotRows accounts={accs} picked={pickedKey} onPick={setPickedId} nowMs={now} showUser={isOwner} /> : null}
       <div className="flex flex-wrap items-center gap-3 text-p1 text-muted">
+        {picked ? (
+          <span>
+            Showing <span className="font-semibold text-fg" data-testid="shown-account">{picked.label}</span>
+          </span>
+        ) : null}
         <span>
           Data as of <span className="font-semibold text-fg" data-testid="as-of">{data ? clockTime(data.data_as_of) : "-"}</span>
         </span>
         <span>refreshes every {POLL_MS / 1000} s</span>
         {live.isFetching ? <span className="text-subtle">updating</span> : null}
       </div>
+      {data && data.has_data === false ? <p className="text-p1 text-muted">No bot has written data for this account yet.</p> : null}
       {live.isError ? (
         <Alert>{live.error instanceof ApiError && live.error.status === 503 ? "The bot data is not readable right now. See Health." : "Could not load the live data."}</Alert>
       ) : null}
@@ -488,7 +563,7 @@ export function LiveClient() {
       ) : null}
       {picked ? <BotLinkPanel bot={picked.bot} nowMs={now} /> : null}
       {picked ? (
-        <Controls accounts={accs} picked={picked} setPicked={setPickedId} halted={Boolean(data?.status.halted)} />
+        <Controls key={picked.account_id} picked={picked} halted={Boolean(data?.status.halted)} />
       ) : accounts.data ? (
         <Panel title="Controls">
           <p className="text-p1 text-muted">Add a Pocket Option account to record controls for it.</p>

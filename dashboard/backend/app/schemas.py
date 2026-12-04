@@ -122,3 +122,5 @@ class Summary(BaseModel):
     first_entry: FirstEntry
     signals: int
     channels: list[ChannelRow]
+    # Epic 8 phase B: which PO account these figures are for (None never comes back from the API)
+    account_id: int | None = None
