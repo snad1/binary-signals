@@ -32,6 +32,12 @@ services:
       # the Live page's own copy of po_demo.db; the summary copy above stays at 60 s
       LIVE_SNAPSHOT_MAX_AGE_S: "10"
       LIVE_STALE_AFTER_MIN: "15"
+      # Alerts: the evaluator runs in this container (it needs the read-only bot data). TELEGRAM_BOT_TOKEN is the
+      # dashboard's own alerts bot, set by the owner in Coolify; empty = alerts stay in the dashboard only.
+      ALERTS_ENABLED: "true"
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_BOT_USERNAME: ${TELEGRAM_BOT_USERNAME:-}
+      DASHBOARD_URL: https://binary.snadstudio.com
     volumes:
       # Read-only: the dashboard copies these into its own /tmp and never writes to the bots' files.
       - /opt/po-demo/data:/data/po-demo:ro

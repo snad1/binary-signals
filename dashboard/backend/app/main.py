@@ -17,6 +17,7 @@ from po_demo import report
 
 from . import __version__
 from .accounts import routes as accounts
+from .alerts import runner as alerts
 from .analytics import routes as analytics
 from .auth import admin, routes
 from .auth.core import AuthError
@@ -55,7 +56,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     settings = settings or get_settings()
     docs = None if settings.is_production else "/api/docs"
     app = FastAPI(title="binary-signals dashboard", version=__version__, docs_url=docs, redoc_url=None,
-                  openapi_url=None if settings.is_production else "/api/openapi.json")
+                  openapi_url=None if settings.is_production else "/api/openapi.json", lifespan=alerts.lifespan)
     app.state.settings = settings
     secret_key = _secret_key(settings)
     app.state.totp_box = SecretBox(secret_key, "totp")
@@ -85,6 +86,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(money.router)
     app.include_router(live.router)
     app.include_router(analytics.router)
+    alerts.install(app)
 
     def halted() -> bool:
         return halt_file_exists(settings.po_demo_db)

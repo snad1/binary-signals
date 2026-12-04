@@ -23,8 +23,9 @@ TABLES_0005 = TABLES_0004 | {"money_settings"}
 TABLES_0006 = TABLES_0005 | {"bot_controls"}
 TABLES_0007 = TABLES_0006 | {"bot_tokens", "bot_status"}
 TABLES_0008 = TABLES_0007 | {"supervisor_tokens", "worker_tokens"}
-TABLES = TABLES_0008 | {"recorder_tokens"}
-HEAD = "0009"
+TABLES_0009 = TABLES_0008 | {"recorder_tokens"}
+TABLES = TABLES_0009 | {"alert_rules", "alert_state", "alerts", "alert_users", "alert_link_codes"}
+HEAD = "0010"
 COLS_0002 = {"users": {"totp_confirmed_at", "totp_last_step", "disabled_at"},
              "auth_sessions": {"token_hash", "stage", "last_2fa_at", "ip", "user_agent"},
              "audit_log": {"ip", "user_agent"}}
@@ -351,7 +352,7 @@ def test_0009_up_and_down_only_adds_recorder_tokens(engine):
         con.execute(text("INSERT INTO supervisor_tokens(token_hash) VALUES (repeat('s', 64))"))
     with engine.begin() as con:
         command.upgrade(_cfg(con), "0009")
-        assert _tables(con) == TABLES
+        assert _tables(con) == TABLES_0009
         con.execute(text("INSERT INTO recorder_tokens(token_hash) VALUES (repeat('r', 64))"))
     with pytest.raises(IntegrityError), engine.begin() as con:
         con.execute(text("INSERT INTO recorder_tokens(token_hash) VALUES (repeat('r', 64))"))
@@ -362,3 +363,52 @@ def test_0009_up_and_down_only_adds_recorder_tokens(engine):
     with engine.begin() as con:
         command.upgrade(_cfg(con), "head")
         assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD
+
+
+def test_0010_up_and_down_keeps_users_accounts_and_audit(engine):
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0009")
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('a@b.c', 'h') RETURNING id"))\
+            .scalar()
+        aid = con.execute(text("INSERT INTO po_accounts(user_id, label) VALUES (:u, 'd') RETURNING id"),
+                          {"u": uid}).scalar()
+        con.execute(text("INSERT INTO audit_log(user_id, action) VALUES (:u, 'login')"), {"u": uid})
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0010")
+        assert _tables(con) == TABLES
+        con.execute(text("INSERT INTO alert_rules(user_id, account_id, rule, enabled, threshold) "
+                         "VALUES (:u, :a, 'deep_mg', true, 5)"), {"u": uid, "a": aid})
+        con.execute(text("INSERT INTO alert_state(user_id, account_id, rule, key, first_seen_at, last_seen_at) "
+                         "VALUES (:u, :a, 'halt', 'halt', now(), now())"), {"u": uid, "a": aid})
+        row = con.execute(text("INSERT INTO alerts(user_id, account_id, rule, kind, title, body, telegram) "
+                               "VALUES (:u, :a, 'halt', 'fire', 't', 'b', 'sent') RETURNING read_at, "
+                               "created_at IS NOT NULL"), {"u": uid, "a": aid}).one()
+        assert tuple(row) == (None, True)
+        con.execute(text("INSERT INTO alert_users(user_id) VALUES (:u)"), {"u": uid})
+        assert tuple(con.execute(text("SELECT tz, max_per_hour, telegram_chat_id FROM alert_users")).one()) == \
+            ("UTC", 20, None)
+        con.execute(text("INSERT INTO alert_link_codes(user_id, code_hash, expires_at) "
+                         "VALUES (:u, repeat('c', 64), now())"), {"u": uid})
+    for bad in ("INSERT INTO alert_state(user_id, account_id, rule, key, first_seen_at, last_seen_at) "
+                "VALUES (:u, :a, 'halt', 'halt', now(), now())",
+                "INSERT INTO alerts(user_id, kind, title, body, telegram) VALUES (:u, 'boom', 't', 'b', 'sent')",
+                "INSERT INTO alerts(user_id, kind, title, body, telegram) VALUES (:u, 'fire', 't', 'b', 'maybe')",
+                "INSERT INTO alert_users(user_id, telegram_linked_via) VALUES (:u, 'guess')",
+                "INSERT INTO alert_link_codes(user_id, code_hash, expires_at) VALUES (:u, repeat('d', 64), now())"):
+        with pytest.raises(IntegrityError), engine.begin() as con:
+            con.execute(text(bad), {"u": uid, "a": aid})
+    with engine.begin() as con:
+        # deleting the account keeps the alert (account id cleared) and drops its rules and state
+        con.execute(text("DELETE FROM po_accounts WHERE id = :a"), {"a": aid})
+        assert con.execute(text("SELECT count(*) FROM alert_rules")).scalar() == 0
+        assert con.execute(text("SELECT count(*) FROM alert_state")).scalar() == 0
+        assert con.execute(text("SELECT account_id FROM alerts")).one() == (None,)
+    with engine.begin() as con:
+        command.downgrade(_cfg(con), "0009")
+        assert _tables(con) == TABLES_0009
+        assert con.execute(text("SELECT email FROM users")).scalar() == "a@b.c"
+        assert con.execute(text("SELECT count(*) FROM audit_log")).scalar() == 1
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "head")
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD
+        assert con.execute(text("SELECT count(*) FROM alerts")).scalar() == 0

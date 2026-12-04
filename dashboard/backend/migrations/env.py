@@ -4,6 +4,7 @@ from logging.config import fileConfig
 
 from alembic import context
 
+import app.alerts.models  # noqa: F401  (registers the alert tables on Base.metadata)
 from app.db import make_engine
 from app.models import Base
 
