@@ -6,6 +6,7 @@ import type { ComponentType, SVGProps } from "react";
 
 import { useMe } from "./AuthGate";
 import {
+  IconBell,
   IconChart,
   IconCoins,
   IconHealth,
@@ -27,6 +28,7 @@ const ITEMS: Item[] = [
   { href: "/po-accounts", label: "PO accounts", icon: IconWallet },
   { href: "/money", label: "Money", icon: IconCoins },
   { href: "/channels", label: "Channels", icon: IconSignal },
+  { href: "/alerts", label: "Alerts", icon: IconBell },
   { href: "/health", label: "Health", icon: IconHealth, owner: true },
   { href: "/account", label: "Account", icon: IconShield },
   { href: "/owner/users", label: "Users", icon: IconUsers, owner: true },

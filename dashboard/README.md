@@ -431,6 +431,41 @@ recorder never contacts the dashboard.
 - **Live page**: a ladder that holds for a low payout shows how long it has held (since its last order settled) and
   that a bot restart would end it with its losses.
 
+## Alerts
+
+Page **Alerts** (`/alerts`). Each user sets rules per PO account they can see (a user their own, the owner every
+account); defaults are on for the account's own user only, so the owner gets alerts on another user's account only
+after switching rules on there.
+
+| Rule | Fires when | Threshold (default) |
+|---|---|---|
+| `bot_quiet` | the bot did nothing while a signal from its channels waited (the Live page's stale check), or a bot in dashboard mode sent no status report | minutes (15) |
+| `disconnected` | a fresh status report says not connected or demo not verified, for the whole threshold | minutes (5) |
+| `halt` | the HALT file exists or the bot reports halted | - |
+| `deep_mg` | a running ladder is at this Martingale level or deeper (one alert per ladder) | level (5) |
+| `long_hold` | a running ladder has been holding for longer than this | minutes (30) |
+| `daily_stop` | the bot reports the daily loss stop or profit target hit (per UTC day) | - |
+| `full_loss` | a ladder ended as a full loss within the last hour (sent once, never "resolved") | - |
+| `low_balance` | the balance (status report, else the newest order) is under this; off by default | dollars (100) |
+| `out_of_sync` | the bot's applied config version differs from the newest saved one for longer than this | minutes (5) |
+
+- **Evaluator**: a thread in the backend (it has the read-only data mounts; bot-api has none), every
+  `ALERTS_INTERVAL_S` (30 s), only when `ALERTS_ENABLED` is set. A Postgres advisory lock keeps it to one evaluator.
+  It reads the same snapshot copies as the Overview (60 s) and `bot_status`. One alert per condition until it clears,
+  then one "resolved" alert; a condition that clears before its minimum time sends nothing; a rule or account switched
+  off closes its open alerts silently; rules whose data could not be read in a round are left as they are.
+- **Delivery**: every alert goes to the in-app list (`GET /api/alerts`, last 100, unread count, `POST
+  /api/alerts/read`). Its Telegram copy goes to the user's linked chat unless quiet hours are on (per user, with a
+  time zone), the user already got `max_per_hour` (20) Telegram messages in the last hour, or no chat is linked; the
+  list shows which. `POST /api/alerts/test` sends a test alert, at most once a minute.
+- **Telegram**: the dashboard's own bot (Bot API token in `TELEGRAM_BOT_TOKEN`, never logged; unset = in-app only).
+  Linking: `POST /api/alerts/telegram/code` gives a one-time code (10 min, SHA-256 stored, a new one replaces the
+  last); the user sends it to the bot (`t.me/<bot>?start=<code>`); the evaluator reads the bot's updates each round
+  and links the private chat that sent a valid code. The owner can set a chat id by hand with step-up 2FA (`PUT
+  /api/alerts/users/{id}/telegram`). The bot only ever writes to linked chats (and answers a chat that sent it a
+  code). Audit: `alert_rules_changed`, `alert_prefs_changed`, `alert_link_code_created`, `alert_telegram_linked`,
+  `alert_telegram_unlinked`, `alert_telegram_set_by_owner` (chat ids with the last 4 digits only).
+
 ## Reading the bots' live SQLite safely
 
 `po_demo.db` and `signals.db` are WAL databases written all the time by other users (`po-demo`, `root`). The
@@ -479,6 +514,12 @@ Backend:
 | `PO_TEST_MIN_INTERVAL_S` | `60` | minimum gap between two tests of one account |
 | `CHANNEL_READY_MIN_SAMPLES` | `3` | saved samples that must parse as signals before a channel can be marked ready |
 | `CHANNEL_MAX_SAMPLES` | `100` | saved onboarding samples per channel |
+| `ALERTS_ENABLED` | `false` (compose: `true`) | run the alerts evaluator in this process |
+| `ALERTS_INTERVAL_S` | `30` | seconds between evaluator rounds (minimum 5) |
+| `TELEGRAM_BOT_TOKEN` | unset | Bot API token of the dashboard's own alerts bot; unset = alerts in the dashboard only |
+| `TELEGRAM_BOT_USERNAME` | unset | the bot's username without `@`, for the t.me link on the Alerts page |
+| `TELEGRAM_API_BASE` | `https://api.telegram.org` | tests only; production refuses any other value |
+| `DASHBOARD_URL` | `https://binary.snadstudio.com` | links in alert messages |
 
 Frontend: `BACKEND_URL` (default `http://localhost:8000`), read at request time by the `/api/*` proxy route.
 
@@ -576,7 +617,7 @@ only. The `settings` key/value table from `0001` stays unused.
 4. Deploy, then create the owner once, in the backend container (Coolify terminal, or
    `docker exec -it <backend container> python -m app.cli create-owner --email you@example.com`). The password is
    asked twice and not echoed. Sign in at `/login`, scan the QR code, save the recovery codes.
-5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0009`.
+5. Open `/health`: both data sources should say "Readable", Postgres "Reachable", migration `0010`.
 6. Compare Overview > "All time" with the latest 07:00 report: the report is all-time, so the numbers should match
    (up to the ladders that finished between 07:00 and now).
 

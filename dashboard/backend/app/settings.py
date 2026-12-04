@@ -1,6 +1,7 @@
 """Runtime settings, read from environment variables only."""
 from functools import lru_cache
 
+from pydantic import SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 MIN_SECRET_KEY_LEN = 32
@@ -10,7 +11,8 @@ class Settings(BaseSettings):
     """DATABASE_URL, PO_DEMO_DB, PO_DEMO_LEGACY_ACCOUNT_ID, SIGNALS_DB, SNAPSHOT_DIR, SNAPSHOT_MAX_AGE_S, APP_ENV,
     DASHBOARD_SECRET_KEY, COOKIE_SECURE, TRUST_FORWARDED_FOR, PO_ENDPOINT_DOMAINS, PO_DEMO_SSID_PATH, PO_TEST_TIMEOUT_S,
     PO_TEST_MIN_INTERVAL_S, CHANNEL_READY_MIN_SAMPLES, CHANNEL_MAX_SAMPLES, LIVE_SNAPSHOT_MAX_AGE_S,
-    LIVE_STALE_AFTER_MIN."""
+    LIVE_STALE_AFTER_MIN, ALERTS_ENABLED, ALERTS_INTERVAL_S, TELEGRAM_BOT_TOKEN, TELEGRAM_BOT_USERNAME,
+    TELEGRAM_API_BASE, DASHBOARD_URL."""
 
     model_config = SettingsConfigDict(extra="ignore")
 
@@ -46,6 +48,18 @@ class Settings(BaseSettings):
     channel_ready_min_samples: int = 3
     # Stored onboarding samples per channel.
     channel_max_samples: int = 100
+    # Alerts epic: the evaluator loop runs inside the backend (it needs the read-only bot data mounts) when on.
+    alerts_enabled: bool = False
+    alerts_interval_s: float = 30.0
+    # Telegram Bot API token of the dashboard's own alerts bot (Coolify env var set by the owner; never logged).
+    # Unset = alerts stay in the dashboard only.
+    telegram_bot_token: SecretStr | None = None
+    # The bot's @username without the @, for the t.me link on the Alerts page (not secret).
+    telegram_bot_username: str | None = None
+    # Only tests point this at a fake server; production refuses anything but https.
+    telegram_api_base: str = "https://api.telegram.org"
+    # Links in alert messages.
+    dashboard_url: str = "https://binary.snadstudio.com"
 
     @property
     def is_production(self) -> bool:
