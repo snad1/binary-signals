@@ -1,0 +1,36 @@
+# Exact versions of every installed package (direct and transitive), taken from the last good image (7f8f317).
+# The Dockerfile installs requirements.txt with this file as constraints, so a new upstream release of a
+# transitive package (opentelemetry-api 1.46.0 broke FastAPI's telemetry hook on 2026-12-04) can't reach a deploy.
+# Update on purpose: bump the pin, run the backend suite, deploy.
+alembic==1.20.1
+annotated-doc==0.0.7
+annotated-types==0.8.0
+anyio==4.16.0
+argon2-cffi==25.1.0
+argon2-cffi-bindings==26.2.0
+cffi==2.1.1
+click==8.5.1
+cryptography==51.0.0
+fastapi==0.165.0
+h11==0.16.0
+idna==3.20
+Mako==1.4.3
+MarkupSafe==3.0.4
+opentelemetry-api==1.45.3
+psycopg==3.3.9
+psycopg-binary==3.3.9
+pycparser==3.12
+pydantic==2.14.4
+pydantic-settings==2.16.3
+pydantic_core==2.50.5
+PyOTP==2.12.2
+python-dotenv==1.2.4
+PyYAML==6.0.4
+segno==1.6.6
+SQLAlchemy==2.1.9
+starlette==1.10.0
+typing-inspection==0.4.5
+typing_extensions==4.16.0
+tzdata==2026.6
+uvicorn==0.55.0
+websockets==13.1

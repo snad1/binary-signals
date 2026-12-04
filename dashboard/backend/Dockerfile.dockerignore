@@ -6,6 +6,7 @@
 !recorder/bs/claims.py
 !recorder/bs/store.py
 !dashboard/backend/requirements.txt
+!dashboard/backend/constraints.txt
 !dashboard/backend/alembic.ini
 !dashboard/backend/migrations/**
 !dashboard/backend/app/**
