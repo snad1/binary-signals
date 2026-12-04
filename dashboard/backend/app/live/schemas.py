@@ -30,6 +30,16 @@ class NextLevel(BaseModel):
     staked_after: float
 
 
+class LadderControlState(BaseModel):
+    """The newest Live page request for one ladder and whether the bot has applied it."""
+    ladder_id: int
+    action: str
+    version: int
+    created_at: datetime
+    created_by: str | None = None
+    applied: bool
+
+
 class LiveLadder(BaseModel):
     id: int
     status: str
@@ -50,6 +60,11 @@ class LiveLadder(BaseModel):
     staked: float
     lost: float
     next: NextLevel | None
+    # order length of this ladder and where it came from: signal, channel (default), money (fixed or none given)
+    expiry_s: int = 300
+    expiry_source: str = "money"
+    control: LadderControlState | None = None
+
 
 
 class RecentLadder(BaseModel):
@@ -67,6 +82,7 @@ class RecentLadder(BaseModel):
     orders: int
     staked: float
     biggest_stake: float | None
+    expiry_s: int = 300
 
 
 class Balance(BaseModel):
@@ -170,6 +186,10 @@ class ControlIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     action: Literal["pause", "resume", "stop_after_current", "clear_halt"]
+
+
+class LadderControlIn(BaseModel):
+    action: Literal["cancel", "stop_after_level", "continue"]
 
 
 class ControlVersion(BaseModel):

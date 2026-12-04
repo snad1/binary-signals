@@ -29,6 +29,7 @@ __all__ = ["CAPS", "DEFAULTS", "EXPIRIES", "KEYS", "MAX_HOLD_H", "MAX_LEVELS", "
 LABELS = {
     "base_stake": "Base stake",
     "expiry_s": "Expiry",
+    "expiry_mode": "Expiry source",
     "max_level": "Martingale levels",
     "min_payout_pct": "Hard payout floor",
     "min_entry_payout_pct": "Minimum payout to start",
@@ -63,7 +64,9 @@ def normalize(v: dict[str, Any]) -> dict[str, Any]:
     out: dict[str, Any] = {}
     for k in KEYS:
         x = v[k]
-        if x is None:
+        if k == "expiry_mode":
+            out[k] = str(x)
+        elif x is None:
             out[k] = None
         elif k in ("expiry_s", "max_level"):
             out[k] = int(x)
@@ -108,20 +111,22 @@ def bot_reads_today(po_cfg: dict[str, Any]) -> tuple[list[str], list[str]]:
     for k in po_cfg:
         default = getattr(BotSettings(), k)
         s = BotSettings()
-        s.apply({k: default + 1})
+        s.apply({k: default + "x" if isinstance(default, str) else default + 1})
         (read if getattr(s, k) != default else ignored).append(k)
     return read, ignored
 
 
 def from_po_config(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     """Values equal to what the bot runs with this config.json: po_demo defaults, then Settings.apply() (the bot's
-    own loader). Returns (values, warnings). Keys the bot does not read are reported, not imported."""
+    own loader). Returns (values, warnings). Keys the bot does not read are reported, not imported. A file-mode bot
+    always uses one fixed expiry, so the import says `expiry_mode: fixed` (the dashboard default is `signal`)."""
     s = BotSettings().apply(cfg)
     warnings = []
-    ignored = [k for k in ("base_stake", "expiry_s", "max_level", "min_payout_pct") if k in cfg]
+    ignored = [k for k in ("base_stake", "expiry_s", "expiry_mode", "max_level", "min_payout_pct") if k in cfg]
     for k in ignored:
+        runs = getattr(s, k)
         warnings.append(f"{k} is in the file but the bot does not read it from config.json; imported the value the "
-                        f"bot runs with ({getattr(s, k):g}).")
+                        f"bot runs with ({runs if isinstance(runs, str) else format(runs, 'g')}).")
     if s.min_running_payout_pct != BotSettings().min_running_payout_pct:
         warnings.append(f"min_running_payout_pct {s.min_running_payout_pct:g} is not a dashboard setting; "
                         "not imported.")
@@ -132,6 +137,7 @@ def from_po_config(cfg: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
     v = {
         "base_stake": s.base_stake,
         "expiry_s": s.expiry_s,
+        "expiry_mode": s.expiry_mode,
         "max_level": s.max_level,
         "min_payout_pct": s.min_payout_pct,
         "min_entry_payout_pct": s.min_entry_payout_pct,

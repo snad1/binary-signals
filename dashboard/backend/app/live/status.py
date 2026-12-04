@@ -29,6 +29,8 @@ HOLD_RE = re.compile(r"^holding at level (\d+): payout ([0-9.]+|None)% < ([0-9.]
 _BOT = BotSettings()
 BOT_BASE_STAKE = _BOT.base_stake
 BOT_MAX_LEVEL = _BOT.max_level
+# ladders written before flexible expiry have no expiry column: they all ran 5 minutes
+DEFAULT_EXPIRY_S = 300
 
 Row = dict
 
@@ -138,6 +140,7 @@ def ladder_view(lad: Row, orders: list[Row], max_level: int = BOT_MAX_LEVEL,
         "entry_utc": lad["aligned_entry_utc"], "started_utc": lad["started_utc"], "payout_at_entry": lad["payout_pct"],
         "level": level, "attempt": attempt, "max_level": max_level, "base_stake": base, "order": order,
         "holding": hold, "note": lad["note"], "staked": staked, "lost": lost, "next": nxt,
+        "expiry_s": lad.get("expiry_s") or DEFAULT_EXPIRY_S, "expiry_source": lad.get("expiry_source") or "money",
     }
 
 
@@ -204,6 +207,7 @@ def read_bot(path: str, now: float, max_level: int = BOT_MAX_LEVEL, recent_limit
             "final_level": x["final_level"], "pnl": x["pnl"], "payout_at_entry": x["payout_pct"], "note": x["note"],
             "orders": agg.get(x["id"], (0, 0.0, None))[0], "staked": agg.get(x["id"], (0, 0.0, None))[1],
             "biggest_stake": agg.get(x["id"], (0, 0.0, None))[2],
+            "expiry_s": x.get("expiry_s") or DEFAULT_EXPIRY_S,
         } for x in recent]
 
         marks, hb = _activity(con)
@@ -228,9 +232,13 @@ def read_bot(path: str, now: float, max_level: int = BOT_MAX_LEVEL, recent_limit
         chat_ids=chat_ids)
 
 
-def newest_signal(path: str, chat_ids: list[str]) -> float | None:
-    """When the recorder stored its newest signal from the channels the bot copies (the chats in its signals_seen;
-    every chat when it has seen none yet). Raises sqlite3.Error when the copy has no recorder tables."""
+def newest_signal(path: str, chat_ids: list[str], scoped: bool = False) -> float | None:
+    """When the recorder stored its newest signal from the channels the bot copies. `scoped` (dashboard mode): chat_ids
+    are the channels switched on for the account, and none means no signal to wait for. Otherwise (file mode) they are
+    the chats in the bot's signals_seen, and none means every chat. Raises sqlite3.Error when the copy has no
+    recorder tables."""
+    if scoped and not chat_ids:
+        return None
     con = _connect(path)
     try:
         q = ("SELECT MAX(COALESCE(m.created_utc, m.date_utc)) FROM signals s JOIN messages m ON m.id = s.message_id")
@@ -271,14 +279,16 @@ def empty(stale_after_s: float, now: float | None = None) -> dict:
 
 
 def build(po_path: str, signals_path: str | None, halt: bool, stale_after_s: float, now: float | None = None,
-          max_level: int = BOT_MAX_LEVEL) -> dict:
-    """The /api/live body minus the snapshot times. signals_path None (or unreadable) leaves the stale check off."""
+          max_level: int = BOT_MAX_LEVEL, copied: list[str] | None = None) -> dict:
+    """The /api/live body minus the snapshot times. signals_path None (or unreadable) leaves the stale check off.
+    `copied`: the account's enabled channels in dashboard mode (see data.copied_chats); None = file mode."""
     now = time.time() if now is None else now
     bot = read_bot(po_path, now, max_level)
     sig, sig_ok = None, False
     if signals_path is not None:
         try:
-            sig, sig_ok = newest_signal(signals_path, bot.chat_ids), True
+            chats = bot.chat_ids if copied is None else copied
+            sig, sig_ok = newest_signal(signals_path, chats, scoped=copied is not None), True
         except sqlite3.Error:
             sig_ok = False
     last_t, last_what = bot.last_activity if bot.last_activity else (None, None)

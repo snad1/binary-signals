@@ -18,7 +18,7 @@ from sqlalchemy import select, update
 from .. import clock
 from ..auth.core import AuthError, audit
 from ..auth.deps import DB
-from ..models import BotControl, BotStatus, BotToken, PoAccount, SupervisorToken, WorkerToken
+from ..models import BotControl, BotStatus, BotToken, LadderControl, PoAccount, SupervisorToken, WorkerToken
 from . import tokens
 from .inuse import session_in_use
 from .payload import build_config
@@ -61,6 +61,7 @@ class StatusIn(BaseModel):
     applied_version: str | None = Field(None, max_length=64, pattern=r"^[0-9a-f]{8,64}$")
     applied_money_version: int | None = Field(None, ge=0)
     applied_control_version: int | None = Field(None, ge=0)
+    applied_ladder_control_version: int | None = Field(None, ge=0)
     state: Literal["running", "paused", "stopping", "stopped", "disabled", "halted"]
     source: Literal["dashboard", "cache", "file"]
     halted: bool = False
@@ -111,13 +112,17 @@ def status(account_id: int, body: StatusIn, account: BotAccount, db: DB) -> Stat
     in_sync = body.applied_version == latest
     # a mismatch that is new since the last (in sync) report began after that report, not now
     mismatch_since = None if in_sync else (row.mismatch_since or previous or now)
-    for k, v in body.model_dump().items():
+    for k, v in body.model_dump(exclude={"applied_ladder_control_version"}).items():
         setattr(row, k, v)
     row.received_at, row.mismatch_since = now, mismatch_since
     if body.applied_control_version:
         db.execute(update(BotControl).where(BotControl.account_id == account.id,
                                             BotControl.version == body.applied_control_version,
                                             BotControl.applied_at.is_(None)).values(applied_at=now))
+    if body.applied_ladder_control_version:
+        db.execute(update(LadderControl).where(LadderControl.account_id == account.id,
+                                               LadderControl.version <= body.applied_ladder_control_version,
+                                               LadderControl.applied_at.is_(None)).values(applied_at=now))
     db.commit()
     return StatusOut(ok=True, latest_version=latest, received_at=now)
 

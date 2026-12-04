@@ -1,6 +1,6 @@
 """Request and response models of /api/money. Range checks live in rules.validate (plain per-field messages)."""
 from datetime import datetime
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -10,6 +10,8 @@ class MoneyValues(BaseModel):
 
     base_stake: float = Field(allow_inf_nan=False)
     expiry_s: int
+    # "signal": each ladder takes its signal's own expiry (channel default when the post has none); "fixed": expiry_s
+    expiry_mode: Literal["signal", "fixed"] = "signal"
     max_level: int
     min_payout_pct: float = Field(allow_inf_nan=False)
     min_entry_payout_pct: float = Field(allow_inf_nan=False)

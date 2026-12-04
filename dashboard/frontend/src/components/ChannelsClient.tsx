@@ -126,11 +126,12 @@ function SettingsFields({ id, value, onChange }: { id: string; value: Settings; 
       <div className="grid gap-4 sm:grid-cols-3">
         <Field
           id={`${id}-expiry`}
-          label="Expiry (s)"
+          label="Default expiry (s)"
           type="number"
           min={5}
           value={value.expiry_s}
           onChange={(e) => set({ expiry_s: Number(e.target.value) })}
+          help="Used when a post states no expiry. A post's own expiry (M1, M5, H1) always wins, unless the Money page fixes one length."
         />
         <Field
           id={`${id}-mg`}

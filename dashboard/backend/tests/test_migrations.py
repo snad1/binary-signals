@@ -24,8 +24,9 @@ TABLES_0006 = TABLES_0005 | {"bot_controls"}
 TABLES_0007 = TABLES_0006 | {"bot_tokens", "bot_status"}
 TABLES_0008 = TABLES_0007 | {"supervisor_tokens", "worker_tokens"}
 TABLES_0009 = TABLES_0008 | {"recorder_tokens"}
-TABLES = TABLES_0009 | {"alert_rules", "alert_state", "alerts", "alert_users", "alert_link_codes"}
-HEAD = "0010"
+TABLES_0010 = TABLES_0009 | {"alert_rules", "alert_state", "alerts", "alert_users", "alert_link_codes"}
+TABLES = TABLES_0010 | {"ladder_controls"}
+HEAD = "0011"
 COLS_0002 = {"users": {"totp_confirmed_at", "totp_last_step", "disabled_at"},
              "auth_sessions": {"token_hash", "stage", "last_2fa_at", "ip", "user_agent"},
              "audit_log": {"ip", "user_agent"}}
@@ -375,7 +376,7 @@ def test_0010_up_and_down_keeps_users_accounts_and_audit(engine):
         con.execute(text("INSERT INTO audit_log(user_id, action) VALUES (:u, 'login')"), {"u": uid})
     with engine.begin() as con:
         command.upgrade(_cfg(con), "0010")
-        assert _tables(con) == TABLES
+        assert _tables(con) == TABLES_0010
         con.execute(text("INSERT INTO alert_rules(user_id, account_id, rule, enabled, threshold) "
                          "VALUES (:u, :a, 'deep_mg', true, 5)"), {"u": uid, "a": aid})
         con.execute(text("INSERT INTO alert_state(user_id, account_id, rule, key, first_seen_at, last_seen_at) "
@@ -412,3 +413,31 @@ def test_0010_up_and_down_keeps_users_accounts_and_audit(engine):
         command.upgrade(_cfg(con), "head")
         assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD
         assert con.execute(text("SELECT count(*) FROM alerts")).scalar() == 0
+
+
+def test_0011_ladder_controls_up_and_down(engine):
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0010")
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('a@b.c', 'h') RETURNING id")).scalar()
+        aid = con.execute(text("INSERT INTO po_accounts(user_id, label) VALUES (:u, 'd') RETURNING id"),
+                          {"u": uid}).scalar()
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('o@b.c', 'h') RETURNING id")).scalar()
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0011")
+        assert _tables(con) == TABLES
+        con.execute(text("INSERT INTO ladder_controls(account_id, version, ladder_id, action, created_by) "
+                         "VALUES (:a, 1, 7, 'cancel', :u)"), {"a": aid, "u": uid})
+    for bad in ("INSERT INTO ladder_controls(account_id, version, ladder_id, action) VALUES (:a, 2, 7, 'sell')",
+                "INSERT INTO ladder_controls(account_id, version, ladder_id, action) VALUES (:a, 1, 8, 'cancel')"):
+        with pytest.raises(IntegrityError), engine.begin() as con:
+            con.execute(text(bad), {"a": aid})
+    with engine.begin() as con:
+        con.execute(text("DELETE FROM users WHERE id = :u"), {"u": uid})
+        assert con.execute(text("SELECT created_by FROM ladder_controls")).one() == (None,)
+        con.execute(text("DELETE FROM po_accounts WHERE id = :a"), {"a": aid})
+        assert con.execute(text("SELECT count(*) FROM ladder_controls")).scalar() == 0
+    with engine.begin() as con:
+        command.downgrade(_cfg(con), "0010")
+        assert _tables(con) == TABLES_0010
+        command.upgrade(_cfg(con), "head")
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD

@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..channels.routes import account_channel_map
-from ..live import controls
+from ..live import controls, ladders
 from ..models import BotControl, PoAccount
 from ..money import store as money_store
 
@@ -36,7 +36,8 @@ def version_of(content: dict[str, Any]) -> str:
 
 
 def build_config(db: Session, account: PoAccount) -> dict[str, Any]:
-    """The full payload for one account: channels it trades, the newest money settings, the controls, a version."""
+    """The full payload for one account: channels it trades, the newest money settings, the controls, the per-ladder
+    requests from the Live page, a version."""
     money_row = money_store.latest(db, account.id)
     ctl_row = controls.latest(db, account.id)
     st = controls.state(ctl_row)
@@ -49,5 +50,6 @@ def build_config(db: Session, account: PoAccount) -> dict[str, Any]:
         "controls": {"version": ctl_row.version if ctl_row else 0, "new_ladders": st["new_ladders"],
                      "stop_after_current": st["stop_after_current"],
                      "halt_clear": _halt_clear(db, account.id, st["halt_clear_requested_at"])},
+        "ladder_controls": ladders.payload(db, account.id),
     }
     return {**content, "version": version_of(content)}

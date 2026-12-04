@@ -29,8 +29,10 @@ type Form = Record<MoneyKey, string>;
 type CapsOn = Partial<Record<MoneyKey, boolean>>;
 
 /** A value as people read it: "70 %", "5 min", "24 h", "$1.00", or "Off" for a cap that is off. */
-export function showValue(key: MoneyKey, v: number | null): string {
+export function showValue(key: MoneyKey, v: number | string | null): string {
+  if (key === "expiry_mode") return v === "fixed" ? "Always the expiry below" : "Each signal's own expiry";
   if (v === null) return "Off";
+  if (typeof v === "string") return v;
   if (PCT_KEYS.has(key)) return `${v} %`;
   if (key === "expiry_s") return v % 60 === 0 ? `${v / 60} min` : `${v} s`;
   if (key === "max_level") return v === 0 ? "0 (no Martingale)" : String(v);
@@ -51,9 +53,13 @@ function toForm(v: MoneyValues, defaults: MoneyValues): { form: Form; on: CapsOn
 
 /** Form strings to API values; keys that are not numbers are returned in `bad`, caps that are off become null. */
 function toValues(form: Form, on: CapsOn, caps: MoneyKey[]): { values: MoneyValues; bad: MoneyKey[] } {
-  const out: Record<string, number | null> = {};
+  const out: Record<string, number | string | null> = {};
   const bad: MoneyKey[] = [];
   for (const k of Object.keys(form) as MoneyKey[]) {
+    if (k === "expiry_mode") {
+      out[k] = form[k] || "signal";
+      continue;
+    }
     if (caps.includes(k) && !on[k]) {
       out[k] = null;
       continue;
@@ -306,8 +312,27 @@ function MoneyForm({ settings, meta }: { settings: MoneySettings; meta: MoneyMet
         <div className="grid gap-4 sm:grid-cols-3">
           <NumberField k="base_stake" label="Base stake ($)" step="0.01" form={form} set={set} error={errs.base_stake} help="Level 0 stake" />
           <div className="flex flex-col gap-1.5">
+            <label htmlFor="money-expiry_mode" className="text-p3 text-fg">
+              Expiry source
+            </label>
+            <select
+              id="money-expiry_mode"
+              value={form.expiry_mode || "signal"}
+              onChange={(e) => set("expiry_mode", e.target.value)}
+              className="h-11 rounded-md border border-border bg-sunken px-3 text-p1 text-fg"
+            >
+              <option value="signal">{showValue("expiry_mode", "signal")}</option>
+              <option value="fixed">{showValue("expiry_mode", "fixed")} (override)</option>
+            </select>
+            <p className="text-p2 text-subtle">
+              {form.expiry_mode === "fixed"
+                ? "Every ladder uses the expiry below and enters on its marks."
+                : "Signal first, then the channel's default expiry (Channels page), then the expiry below. Entries go on the next mark of that expiry (1 min: next minute, 5 min: :00/:05, 1 h: next hour)."}
+            </p>
+          </div>
+          <div className="flex flex-col gap-1.5">
             <label htmlFor="money-expiry_s" className="text-p3 text-fg">
-              Expiry
+              {form.expiry_mode === "fixed" ? "Expiry" : "Expiry when a signal has none"}
             </label>
             <select
               id="money-expiry_s"

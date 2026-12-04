@@ -56,6 +56,9 @@ class Controls:
     stop_after_current: bool = False
     halt_clear_requested_utc: float | None = None
     halt_clear_confirmed: bool = False
+    # per-ladder requests from the Live page: {ladder id: "cancel" | "stop_after_level"}, and their version
+    ladders: dict = field(default_factory=dict)
+    ladder_version: int = 0
 
 
 @dataclass(frozen=True)
@@ -104,7 +107,8 @@ def parse_config(payload, account_id):
     money = payload.get("money")
     if not isinstance(money, dict) or not _is_int(money.get("version")) or not isinstance(money.get("values"), dict):
         raise InvalidConfig("money settings missing")
-    values = money["values"]
+    # a dashboard from before flexible expiry sends no expiry_mode: keep the fixed expiry it always meant
+    values = {"expiry_mode": "fixed", **money["values"]}
     unknown = set(values) - set(money_rules.KEYS)
     if unknown:
         raise InvalidConfig(f"unknown money keys: {', '.join(sorted(unknown))}")
@@ -120,12 +124,31 @@ def parse_config(payload, account_id):
     if hc is not None and not (isinstance(hc, dict) and _is_num(hc.get("requested_at"))
                                and isinstance(hc.get("step_up_confirmed"), bool)):
         raise InvalidConfig("halt clear request malformed")
+    ladders, ladder_version = _ladder_controls(payload.get("ladder_controls"))
     controls = Controls(version=ctl["version"], new_ladders_paused=ctl["new_ladders"] == "paused",
                         stop_after_current=ctl["stop_after_current"],
                         halt_clear_requested_utc=float(hc["requested_at"]) if hc else None,
-                        halt_clear_confirmed=bool(hc and hc["step_up_confirmed"]))
+                        halt_clear_confirmed=bool(hc and hc["step_up_confirmed"]),
+                        ladders=ladders, ladder_version=ladder_version)
     return RemoteConfig(version=version, account_id=account_id, enabled=acc["enabled"], channels=dict(chans),
                         money=dict(values), money_version=money["version"], controls=controls, raw=payload)
+
+
+LADDER_ACTIONS = ("cancel", "stop_after_level")
+
+
+def _ladder_controls(lc):
+    """({ladder id: action}, version) from the optional `ladder_controls` block; a dashboard without it sends none."""
+    if lc is None:
+        return {}, 0
+    if not isinstance(lc, dict) or not _is_int(lc.get("version")) or not isinstance(lc.get("items"), list):
+        raise InvalidConfig("ladder controls malformed")
+    out = {}
+    for it in lc["items"]:
+        if not (isinstance(it, dict) and _is_int(it.get("ladder_id")) and it.get("action") in LADDER_ACTIONS):
+            raise InvalidConfig("a ladder control is malformed")
+        out[it["ladder_id"]] = it["action"]
+    return out, lc["version"]
 
 
 def check_url(url):

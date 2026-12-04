@@ -268,6 +268,30 @@ class BotControl(Base):
     step_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class LadderControl(Base):
+    """One request about one ladder from the Live page: `cancel` (a scheduled or holding ladder), `stop_after_level`
+    (finish the order in flight, then no next level) or `continue` (undo it). Rows are only appended; the newest row
+    per (account, ladder) is the wanted state. `version` counts per account; the bot reports the newest version it
+    applied, which sets `applied_at`. `ladder_id` is the id in that account's po_demo.db."""
+
+    __tablename__ = "ladder_controls"
+    __table_args__ = (
+        UniqueConstraint("account_id", "version"),
+        CheckConstraint("action IN ('cancel', 'stop_after_level', 'continue')", name="action"),
+        Index("ix_ladder_controls_account_ladder", "account_id", "ladder_id"),
+    )
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    account_id: Mapped[int] = mapped_column(ForeignKey("po_accounts.id", ondelete="CASCADE"), nullable=False)
+    version: Mapped[int] = mapped_column(Integer, nullable=False)
+    ladder_id: Mapped[int] = mapped_column(BigInteger, nullable=False)
+    action: Mapped[str] = mapped_column(String(32), nullable=False)
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    created_at: Mapped[datetime] = _now()
+    step_up_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    applied_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+
 class BotToken(Base):
     """The token the demo bot of one PO account uses on the internal bot API (Epic 8). Only its SHA-256 is stored;
     the CLI prints the token once. One per account: a new one replaces the old (rotation)."""

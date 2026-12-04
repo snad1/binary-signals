@@ -36,7 +36,9 @@ SKIP_LABELS = {
     "daily_stop": "daily loss stop or profit target hit",
 }
 STOP_LABELS = {"aborted": "aborted (error or refusal)", "interrupted": "cut by a bot restart",
-               "missed_restart": "entry passed while the bot was down"}
+               "missed_restart": "entry passed while the bot was down",
+               "cancelled_by_user": "cancelled by you before its first order",
+               "stopped_by_user": "stopped by you (losses so far kept)"}
 
 
 def _zone(tz: str | None) -> ZoneInfo | None:

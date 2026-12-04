@@ -18,12 +18,21 @@ from ..auth.core import AuthError, audit
 from ..auth.deps import DB, Auth, ClientInfo, UserAuth, check_recent_2fa, owned
 from ..botapi.inuse import duplicates
 from ..botapi.payload import build_config
-from ..models import BotControl, BotStatus, PoAccount, User
+from ..models import BotControl, BotStatus, LadderControl, PoAccount, User
 from ..snapshot import Snapshot, SourceUnavailable
-from . import controls
+from . import controls, ladders
 from . import status as st
-from .data import account_db_path, belongs_to, resolve
-from .schemas import AccountControl, BotLink, ControlIn, ControlState, ControlVersion, LiveOut
+from .data import account_db_path, belongs_to, copied_chats, resolve
+from .schemas import (
+    AccountControl,
+    BotLink,
+    ControlIn,
+    ControlState,
+    ControlVersion,
+    LadderControlIn,
+    LadderControlState,
+    LiveOut,
+)
 
 router = APIRouter(prefix="/api/live", tags=["live"])
 # the bot reports every 30 s; two missed reports plus slack means it is not running or cannot reach the dashboard
@@ -32,11 +41,27 @@ HEARTBEAT_STALE_S = 120.0
 MISMATCH_WARN_S = 120.0
 
 
+def _ladder_state(db: Session, r: LadderControl) -> LadderControlState:
+    return LadderControlState(ladder_id=r.ladder_id, action=r.action, version=r.version, created_at=r.created_at,
+                              created_by=_email(db, r.created_by), applied=r.applied_at is not None)
+
+
+def _with_controls(db: Session, account_id: int, body: dict) -> dict:
+    """Each running or scheduled ladder with its newest Live page request (none after a `continue`)."""
+    rows = ladders.latest(db, account_id)
+    for lad in body["running"]:
+        r = rows.get(lad["id"])
+        lad["control"] = _ladder_state(db, r) if r is not None and r.action != "continue" else None
+    return body
+
+
 @router.get("", response_model=LiveOut)
 def live(request: Request, auth: UserAuth,
          account_id: int | None = Query(None, description="PO account; the owner sees all, a user their own")
          ) -> LiveOut:
-    """Bot status, running and scheduled ladders, the last finished ones, for one account."""
+    """Bot status, running and scheduled ladders, the last finished ones, for one account. The stale check looks
+    at the channels switched on for the account when its bot runs on dashboard settings, else at the chats the bot
+    has seen (file mode)."""
     settings = request.app.state.settings
     target = resolve(request, auth, account_id)
     sig: Snapshot = request.app.state.signals
@@ -56,7 +81,14 @@ def live(request: Request, auth: UserAuth,
     if not belongs_to(po_path, target.account_id, settings):
         return LiveOut(**st.empty(stale_s, now), account_id=target.account_id, has_data=False, data_as_of=None,
                        signals_as_of=None, max_age_s=po.max_age_s)
-    body = st.build(po_path, sig_path, st.halted(target.path), stale_s, now=now)
+    maker = request.app.state.sessionmaker
+    if maker is None:   # no Postgres (single-bot setup): file-mode stale check, no ladder requests
+        body = st.build(po_path, sig_path, st.halted(target.path), stale_s, now=now)
+    else:
+        with maker() as db:
+            body = st.build(po_path, sig_path, st.halted(target.path), stale_s, now=now,
+                            copied=copied_chats(db, target.account_id))
+            body = _with_controls(db, target.account_id, body)
     return LiveOut(**body, account_id=target.account_id, has_data=True, data_as_of=po.status().snapshot_at,
                    signals_as_of=sig.status().snapshot_at if sig_path else None, max_age_s=po.max_age_s)
 
@@ -164,3 +196,44 @@ def history(account_id: int, auth: UserAuth, db: DB) -> list[ControlVersion]:
                       .where(BotControl.account_id == a.id).order_by(BotControl.version.desc())).all()
     return [ControlVersion(version=r.version, action=r.action, state=ControlState(**controls.state(r)),
                            created_at=r.created_at, created_by=email, applied_at=r.applied_at) for r, email in rows]
+
+@router.post("/accounts/{account_id}/ladders/{ladder_id}/control", response_model=LadderControlState)
+def ladder_control(account_id: int, ladder_id: int, body: LadderControlIn, request: Request, auth: UserAuth, db: DB,
+                   client: ClientInfo) -> LadderControlState:
+    """Records a request about one running or scheduled ladder (own accounts; the owner any): cancel, finish this
+    level then stop, or continue. Step-up 2FA on a REAL account. The ladder must be active in the bot's newest data
+    (409 `ladder_not_active` otherwise); an open order is never cancelled (409 `order_open`). Repeating the newest
+    request writes nothing. The bot applies it within its poll interval."""
+    a, _ = _load(db, auth, account_id, lock=True)
+    step_up_at = None
+    if ladders.needs_step_up(a.kind):
+        check_recent_2fa(auth)
+        step_up_at = auth.session.last_2fa_at
+    settings = request.app.state.settings
+    path = account_db_path(settings, a.id)
+    if path is None:
+        raise AuthError(409, "ladder_not_active", "This ladder is not running or scheduled any more.")
+    po: Snapshot = request.app.state.po_live_accounts.for_path(a.id, path)
+    try:
+        copy = po.get()
+    except SourceUnavailable:
+        raise HTTPException(503, "The bot data is not readable right now; see /api/health") from None
+    if not belongs_to(copy, a.id, settings):
+        raise AuthError(409, "ladder_not_active", "This ladder is not running or scheduled any more.")
+    view = next((x for x in st.read_bot(copy, time.time()).running if x["id"] == ladder_id), None)
+    if view is None:
+        raise AuthError(409, "ladder_not_active", "This ladder is not running or scheduled any more.")
+    current_row = ladders.latest(db, a.id).get(ladder_id)
+    current = current_row.action if current_row is not None and current_row.action != "continue" else None
+    why = ladders.refusal(body.action, view, current)
+    if why is not None:
+        code = "order_open" if body.action == "cancel" and view.get("order") else "not_allowed"
+        raise AuthError(409, code, why)
+    if current_row is not None and current_row.action == body.action:
+        return _ladder_state(db, current_row)
+    row = ladders.add(db, a.id, ladder_id, body.action, auth.user.id, step_up_at)
+    audit(db, f"ladder_control_{body.action}", client, auth.user.id, account=a.id, kind=a.kind,
+          account_user=a.user_id, ladder=ladder_id, version=row.version, ladder_status=view["status"],
+          level=view["level"], holding=view["holding"] is not None, order_open=view["order"] is not None)
+    db.commit()
+    return _ladder_state(db, row)

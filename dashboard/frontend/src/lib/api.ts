@@ -339,6 +339,8 @@ export interface ChannelsExport {
 export interface MoneyValues {
   base_stake: number;
   expiry_s: number;
+  /** "signal": each ladder uses its signal's own expiry (channel default when the post has none); "fixed": expiry_s. */
+  expiry_mode: ExpiryMode;
   max_level: number;
   min_payout_pct: number;
   min_entry_payout_pct: number;
@@ -349,6 +351,8 @@ export interface MoneyValues {
   daily_loss_stop: number | null;
   daily_profit_target: number | null;
 }
+
+export type ExpiryMode = "signal" | "fixed";
 
 export type MoneyKey = keyof MoneyValues;
 
@@ -396,8 +400,8 @@ export interface MoneyVersion {
 export interface MoneyDiffRow {
   key: MoneyKey;
   label: string;
-  old: number | null;
-  new: number | null;
+  old: number | string | null;
+  new: number | string | null;
   raises_risk: boolean;
 }
 
@@ -469,6 +473,22 @@ export interface LiveLadder {
   staked: number;
   lost: number;
   next: { level: number; stake: number; payout_pct: number | null; staked_after: number } | null;
+  /** Order length of this ladder and where it came from. */
+  expiry_s?: number;
+  expiry_source?: "signal" | "channel" | "money";
+  /** The newest Live page request for this ladder (none after "continue"). */
+  control?: LadderControlState | null;
+}
+
+export type LadderAction = "cancel" | "stop_after_level" | "continue";
+
+export interface LadderControlState {
+  ladder_id: number;
+  action: LadderAction;
+  version: number;
+  created_at: string;
+  created_by: string | null;
+  applied: boolean;
 }
 
 export interface RecentLadder {
@@ -486,6 +506,7 @@ export interface RecentLadder {
   orders: number;
   staked: number;
   biggest_stake: number | null;
+  expiry_s?: number;
 }
 
 export interface Live {

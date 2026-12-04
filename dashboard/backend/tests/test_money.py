@@ -230,7 +230,7 @@ def test_import_cli_maps_the_live_config_and_is_idempotent(auth_app, auth_db_url
         get_settings.cache_clear()
     m = owner.get(f"{API}/{acc}").json()
     assert (m["version"], m["source"], m["saved_by"]) == (1, "import", None)
-    assert m["values"] == rules.defaults()
+    assert m["values"] == {**rules.defaults(), "expiry_mode": "fixed"}   # a file-mode bot runs one fixed expiry
     rows = audit_rows(auth_app)
     assert [(a, u) for a, u, _ in rows] == [("money_settings_imported", oid)]
     assert rows[0][2]["via"] == "cli" and rows[0][2]["account"] == acc
@@ -287,7 +287,7 @@ def test_export_gives_the_config_json_the_bot_would_read(auth_app, people, clock
     # what the live bot would run with that file equals the defaults the dashboard shows
     bot = BotSettings().apply(cfg)
     assert (bot.min_entry_payout_pct, bot.max_ladder_cost, bot.hold_max_s) == (70.0, 100000.0, 86400.0)
-    assert set(m["bot_ignores_today"]) == {"base_stake", "expiry_s", "max_level", "min_payout_pct"}
+    assert set(m["bot_ignores_today"]) == {"base_stake", "expiry_s", "expiry_mode", "max_level", "min_payout_pct"}
     h = by_id[hers]
     assert h["version"] == 1 and h["po_config"]["max_ladder_cost"] == 300.0 and h["po_config"]["hold_max_s"] == 7200
     assert h["dashboard_only"] == {"daily_loss_stop": 50.0, "daily_profit_target": None}

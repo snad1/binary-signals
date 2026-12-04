@@ -328,12 +328,16 @@ def _split_appended_result(text):
     return card, last
 
 
-def _next_5min(t, min_lead_s=1):
-    """Snad's entry rule for signals without a time: the next 5-minute clock mark strictly after t
-    (09:16 -> 09:20, 09:10:00 -> 09:15); a mark less than min_lead_s away is too close to place, so skip it."""
-    nxt = (int(t) // 300 + 1) * 300
+def _next_mark(t, step=300, min_lead_s=1):
+    """Snad's entry rule for signals without a time: the next clock mark of the signal's expiry strictly after t,
+    counted from UTC midnight (5 min: 09:16 -> 09:20, 09:10:00 -> 09:15; 1 min: next minute; 3 min: :00, :03 ..;
+    1 h: next hour); a mark less than min_lead_s away is too close to place, so skip it. Same rule as
+    po_demo.mg.expiry_boundary."""
+    step = int(step)
+    day = int(t) // 86400 * 86400
+    nxt = min(day + (int(t - day) // step + 1) * step, day + 86400)
     if nxt - t < min_lead_s:
-        nxt += 300
+        return _next_mark(nxt, step, 0)
     return nxt
 
 
@@ -342,26 +346,32 @@ RE_PO_SIGNAL = re.compile(r"SIGNAL\s*(⬆|⬇|↑|↓)")
 RE_PO_ASSET = re.compile(r"ASSET\s*:\s*([A-Z0-9#./ \-]+?)(_OTC)?\s*$", re.M)
 RE_PO_PAYOUT = re.compile(r"PAYOUT\s*:\s*(\d{1,3})\s*%")
 RE_PO_ACC = re.compile(r"ACCURACY\s*:\s*(\d{1,3})\s*%")
-RE_PO_EXP = re.compile(r"EXPIRATION\s*:\s*([MS])(\d{1,3})")
+RE_PO_EXP = re.compile(r"EXPIRATION\s*:\s*([SMH])(\d{1,3})")
+PO_EXP_UNIT = {"S": 1, "M": 60, "H": 3600}
 
 
 def _parse_po_signal_bot(U, msg_date_utc, out):
     """Pocket Option signal bot card: 'SIGNAL ⬇ / Asset: YERUSD_otc / Payout: 85% / Accuracy: 86% /
-    Expiration: M5'. It has no entry time, so the entry is the next 5-minute mark after the post."""
+    Expiration: M5' (also S30, M1, M2, M3, M15, M30, H1). It has no entry time, so the entry is the next mark of
+    its own expiry after the post (M5: next 5-minute mark, M1: next minute, H1: next hour)."""
     m, a = RE_PO_SIGNAL.search(U), RE_PO_ASSET.search(U)
     if not (m and a):
         out["note"] = "po signal bot chatter (not a signal)"
         return out
     e = RE_PO_EXP.search(U)
-    expiry_s = (int(e.group(2)) * (60 if e.group(1) == "M" else 1)) if e else 300
-    flags = ["entry_aligned_5min"] + ([] if e else ["expiry_defaulted"])
+    expiry_s = int(e.group(2)) * PO_EXP_UNIT[e.group(1)] if e else 300
+    if expiry_s <= 0:
+        expiry_s, e = 300, None
+    # entry_aligned_5min is kept on 5-minute cards so readers from before flexible expiry see what they always saw
+    flags = ["entry_aligned"] + (["entry_aligned_5min"] if expiry_s == 300 else [])
+    flags += [] if e else ["expiry_defaulted"]
     for rx, name in ((RE_PO_PAYOUT, "payout"), (RE_PO_ACC, "accuracy")):
         v = rx.search(U)
         if v:
             flags.append(f"{name}_{v.group(1)}")
     sig = {"asset_raw": a.group(0).split(":", 1)[1].strip(), "asset": a.group(1), "otc": bool(a.group(2)),
            "direction": "CALL" if m.group(1) in "⬆↑" else "PUT", "expiry_s": int(expiry_s),
-           "entry_utc": int(_next_5min(msg_date_utc)), "tz": "UTC+0", "mg_entries": [], "flags": flags}
+           "entry_utc": int(_next_mark(msg_date_utc, expiry_s)), "tz": "UTC+0", "mg_entries": [], "flags": flags}
     out["kind"], out["signals"], out["note"] = "signal", [sig], "po signal bot card"
     return out
 

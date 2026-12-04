@@ -22,7 +22,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from .. import clock
 from ..botapi.payload import build_config
 from ..live import status as st
-from ..live.data import AccountSnapshots, account_db_path, belongs_to
+from ..live.data import AccountSnapshots, account_db_path, belongs_to, copied_chats
 from ..models import BotStatus, PoAccount, User
 from ..settings import Settings
 from ..snapshot import Snapshot, SourceUnavailable
@@ -149,7 +149,9 @@ class Evaluator:
                 f.bot_state = "unreadable"
         if f.bot is not None:
             try:
-                f.newest_signal = st.newest_signal(self.signals.get(), f.bot.chat_ids)
+                copied = copied_chats(db, a.id)
+                chats = f.bot.chat_ids if copied is None else copied
+                f.newest_signal = st.newest_signal(self.signals.get(), chats, scoped=copied is not None)
                 f.signals_ok = True
             except (SourceUnavailable, sqlite3.Error):
                 f.signals_ok = False

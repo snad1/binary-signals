@@ -10,6 +10,7 @@ import { StepUpProvider } from "./StepUpDialog";
 const DEFAULTS: MoneyValues = {
   base_stake: 1,
   expiry_s: 300,
+  expiry_mode: "signal",
   max_level: 7,
   min_payout_pct: 60,
   min_entry_payout_pct: 70,
@@ -23,6 +24,7 @@ const DEFAULTS: MoneyValues = {
 const LABELS = {
   base_stake: "Base stake",
   expiry_s: "Expiry",
+  expiry_mode: "Expiry source",
   max_level: "Martingale levels",
   min_payout_pct: "Hard payout floor",
   min_entry_payout_pct: "Minimum payout to start",
@@ -162,7 +164,8 @@ describe("MoneyClient", () => {
   it("shows the saved values, the defaults note and a preview from the server", async () => {
     const { previews } = setup();
     expect(((await screen.findByLabelText("Base stake ($)")) as HTMLInputElement).value).toBe("1");
-    expect((screen.getByLabelText("Expiry") as HTMLSelectElement).value).toBe("300");
+    expect((screen.getByLabelText("Expiry when a signal has none") as HTMLSelectElement).value).toBe("300");
+    expect((screen.getByLabelText("Expiry source") as HTMLSelectElement).value).toBe("signal");
     expect((screen.getByLabelText("Minimum payout to start (%)") as HTMLInputElement).value).toBe("70");
     expect(screen.getByText(/Defaults \(today's demo bot settings\)/)).toBeTruthy();
     await waitFor(() => expect(stakes()).toHaveLength(8));
@@ -210,7 +213,7 @@ describe("MoneyClient", () => {
   it("DEMO: shows the diff before saving and saves without a typed confirmation", async () => {
     const { puts } = setup();
     await waitFor(() => expect(stakes()).toHaveLength(8));
-    fireEvent.change(screen.getByLabelText("Expiry"), { target: { value: "600" } });
+    fireEvent.change(screen.getByLabelText("Expiry when a signal has none"), { target: { value: "600" } });
     await waitFor(() => expect((screen.getByText("Review and save") as HTMLButtonElement).disabled).toBe(false));
     fireEvent.click(screen.getByText("Review and save"));
     const dialog = screen.getByRole("dialog");
@@ -221,6 +224,22 @@ describe("MoneyClient", () => {
     fireEvent.click(within(dialog).getByText("Save"));
     await screen.findByText(/Saved as version 1/);
     expect(puts()).toEqual([{ method: "PUT", url: "/api/money/1", body: { values: { ...DEFAULTS, expiry_s: 600 }, expected_version: 0 } }]);
+  });
+
+  it("the override fixes one expiry for every ladder and is sent as expiry_mode fixed", async () => {
+    const { puts } = setup();
+    await waitFor(() => expect(stakes()).toHaveLength(8));
+    fireEvent.change(screen.getByLabelText("Expiry source"), { target: { value: "fixed" } });
+    expect(screen.getByLabelText("Expiry")).toBeTruthy();
+    expect(screen.getByText("Every ladder uses the expiry below and enters on its marks.")).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Expiry"), { target: { value: "60" } });
+    await waitFor(() => expect((screen.getByText("Review and save") as HTMLButtonElement).disabled).toBe(false));
+    fireEvent.click(screen.getByText("Review and save"));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Always the expiry below")).toBeTruthy();
+    fireEvent.click(within(dialog).getByText("Save"));
+    await screen.findByText(/Saved as version 1/);
+    expect(puts()[0].body).toEqual({ values: { ...DEFAULTS, expiry_mode: "fixed", expiry_s: 60 }, expected_version: 0 });
   });
 
   it("REAL: a risk-raising change needs the account name typed before it is sent", async () => {

@@ -8,6 +8,12 @@ import math
 from typing import Any
 
 EXPIRIES = (60, 120, 180, 300, 600, 900, 1800, 3600)
+# Order lengths the bot sends to Pocket Option (its quick-trade range is 5 s to 4 h); a signal outside them is skipped.
+MIN_EXPIRY_S = 5
+MAX_EXPIRY_S = 4 * 3600
+# "signal": each ladder uses the signal's own expiry (the channel default when the post states none), and the
+# money expiry only when the signal carries none at all. "fixed": every ladder uses the money expiry (override).
+EXPIRY_MODES = ("signal", "fixed")
 MAX_LEVELS = 10
 MIN_STAKE = 1.0
 MAX_MONEY = 10_000_000.0
@@ -20,6 +26,7 @@ OFF_VALUE = 100_000.0
 DEFAULTS: dict[str, Any] = {
     "base_stake": 1.0,
     "expiry_s": 300,
+    "expiry_mode": "signal",
     "max_level": 7,
     "min_payout_pct": 60.0,
     "min_entry_payout_pct": 70.0,
@@ -46,6 +53,10 @@ def validate(v: dict[str, Any]) -> dict[str, str]:
     """{key: plain message} for every invalid value; empty when the set can be saved."""
     err: dict[str, str] = {}
     for k in KEYS:
+        if k == "expiry_mode":
+            if v.get(k) not in EXPIRY_MODES:
+                err[k] = "Pick signal (each signal's own expiry) or fixed."
+            continue
         if k not in v:
             err[k] = "Missing."
         elif v[k] is None and k not in CAPS:
@@ -95,6 +106,7 @@ def to_po_config(v: dict[str, Any]) -> dict[str, Any]:
     return {
         "base_stake": v["base_stake"],
         "expiry_s": v["expiry_s"],
+        "expiry_mode": v["expiry_mode"],
         "max_level": v["max_level"],
         "min_payout_pct": v["min_payout_pct"],
         "min_entry_payout_pct": v["min_entry_payout_pct"],

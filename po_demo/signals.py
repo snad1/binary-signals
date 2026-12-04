@@ -22,8 +22,8 @@ class Signal:
 
     @property
     def timeless(self):
-        """Source gave no entry time (PocketSignals): the recorder set entry_utc to the next 5-minute mark."""
-        return "entry_aligned_5min" in self.flags
+        """Source gave no entry time (PocketSignals): the recorder set entry_utc to the next expiry mark."""
+        return "entry_aligned" in self.flags or "entry_aligned_5min" in self.flags
 
 
 def _mg(text):
