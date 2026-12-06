@@ -31,7 +31,8 @@ RULES: tuple[RuleDef, ...] = (
     RuleDef("deep_mg", "Deep Martingale", "A running ladder reached this Martingale level or deeper.", True,
             "Level", "MG", 5, 1, 10),
     RuleDef("long_hold", "Ladder holding", "A running ladder has been holding (payout too low for the next level) "
-            "for longer than this.", True, "Longer than", "min", 30, 5, 2880),
+            "for longer than this; 0 sends it as soon as a ladder starts holding.", True, "Longer than", "min", 30, 0,
+            2880),
     RuleDef("daily_stop", "Daily stop hit", "The daily loss stop or the daily profit target stopped new ladders for "
             "today.", True),
     RuleDef("full_loss", "Full ladder loss", "A ladder lost every level.", True),

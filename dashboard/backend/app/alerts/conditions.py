@@ -158,9 +158,10 @@ def evaluate(f: Facts, rules: dict[str, Effective], now: float) -> Result:
             h = lad.get("holding")
             if h:
                 pay = "unknown" if h["payout_pct"] is None else f"{h['payout_pct']:g}%"
+                held = "has started holding" if mins == 0 else f"has been holding for more than {mins:g} min"
                 add("long_hold", f"ladder:{lad['id']}", "ladder holding",
-                    f"{_ladder(lad)} has been holding at {_mg(h['level'])} for more than {mins:g} min: "
-                    f"the payout is {pay}, under {h['below_pct']:g}%. It continues once the payout is back.",
+                    f"{_ladder(lad)} {held} at {_mg(h['level'])}: the payout is {pay}, under "
+                    f"{h['below_pct']:g}%. It continues once the payout is back; you can cancel it on the Live page.",
                     min_s=mins * 60)
 
     if "daily_stop" in on:
