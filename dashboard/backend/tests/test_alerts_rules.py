@@ -67,7 +67,15 @@ def test_long_hold_needs_the_minimum_time(live_db):
     assert keys(res) == {("long_hold", "ladder:2")}
     c = res.conditions[0]
     assert c.min_s == 45 * 60 and c.since is None
-    assert "holding at MG2" in c.body and "55%" in c.body and "under 70%" in c.body
+    assert "holding for more than 45 min at MG2" in c.body and "55%" in c.body and "under 70%" in c.body
+
+
+def test_long_hold_zero_alerts_as_soon_as_a_ladder_holds(live_db):
+    res = evaluate(facts(live_db), rules(long_hold=0), NOW)
+    assert keys(res) == {("long_hold", "ladder:2")}
+    c = res.conditions[0]
+    assert c.min_s == 0 and "has started holding at MG2" in c.body and "cancel it on the Live page" in c.body
+    assert check_threshold("long_hold", 0) == 0
 
 
 def test_bot_quiet_reuses_the_live_stale_logic(tmp_path):
