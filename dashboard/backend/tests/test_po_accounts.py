@@ -250,7 +250,7 @@ def test_owner_sees_everyone_and_creates_for_others_with_step_up(auth_app, peopl
 
 def test_meta(auth_app, people):
     m = people["alice"][2].get(f"{API}/meta").json()
-    assert m["default_endpoints"] == {"demo": list(DEMO_URLS), "real": []}
+    assert m["default_endpoints"] == {"demo": list(DEMO_URLS), "real": [], "tournament": []}
     assert m["allowed_domains"] == ["po.market", "pocketoption.com"]
     assert m["bot_session_guard"] is False and m["test_timeout_s"] == 30
 

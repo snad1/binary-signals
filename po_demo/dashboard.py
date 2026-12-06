@@ -71,6 +71,8 @@ class RemoteConfig:
     money_version: int
     controls: Controls
     raw: dict = field(repr=False, compare=False)
+    # tournament accounts only: {name, ref, start_balance, max_stake} (see parse_tournament_config)
+    tournament: dict | None = None
 
 
 def _is_int(v):
@@ -83,7 +85,32 @@ def _is_num(v):
 
 def parse_config(payload, account_id):
     """Validate a config payload from the dashboard (or the cache) as a whole. Raises InvalidConfig with a short
-    plain reason, RealAccountRefused for a REAL account. Nothing partial is ever returned."""
+    plain reason, RealAccountRefused for a REAL account. Nothing partial is ever returned. Only a DEMO account is
+    accepted: a tournament or any other kind is refused here, so a demo worker can never run one."""
+    return _parse(payload, account_id, "demo")
+
+
+def parse_tournament_config(payload, account_id):
+    """The tournament worker's parser: the same checks for a `tournament` account, plus its tournament block and
+    the tournament money rules (cost cap on and within the start balance, base within the max stake)."""
+    return _parse(payload, account_id, "tournament")
+
+
+def _tournament_block(t):
+    if not isinstance(t, dict):
+        raise InvalidConfig("tournament settings missing")
+    name, ref = t.get("name"), t.get("ref")
+    if not (isinstance(name, str) and 0 < len(name) <= 120):
+        raise InvalidConfig("tournament name malformed")
+    if ref is not None and not (isinstance(ref, str) and 0 < len(ref) <= 64):
+        raise InvalidConfig("tournament id malformed")
+    errors = money_rules.check_tournament_limits(t.get("start_balance"), t.get("max_stake"))
+    if errors:
+        raise InvalidConfig("tournament settings invalid: " + "; ".join(f"{k}: {m}" for k, m in sorted(errors.items())))
+    return {"name": name, "ref": ref, "start_balance": float(t["start_balance"]), "max_stake": float(t["max_stake"])}
+
+
+def _parse(payload, account_id, want_kind):
     if not isinstance(payload, dict) or payload.get("schema") != SCHEMA:
         raise InvalidConfig("unknown payload schema")
     version = payload.get("version")
@@ -93,9 +120,10 @@ def parse_config(payload, account_id):
     if not isinstance(acc, dict) or acc.get("id") != account_id:
         raise InvalidConfig(f"payload is not for account {account_id}")
     if acc.get("kind") == "real":
-        raise RealAccountRefused(f"account {account_id} is a REAL account; this demo bot refuses it")
-    if acc.get("kind") != "demo":
-        raise InvalidConfig("account kind is not demo")
+        raise RealAccountRefused(f"account {account_id} is a REAL account; this {want_kind} bot refuses it")
+    if acc.get("kind") != want_kind:
+        raise InvalidConfig(f"account kind is not {want_kind}")
+    tournament = _tournament_block(payload.get("tournament")) if want_kind == "tournament" else None
     if not isinstance(acc.get("enabled"), bool):
         raise InvalidConfig("account enabled flag missing")
     chans = payload.get("channels")
@@ -113,6 +141,8 @@ def parse_config(payload, account_id):
     if unknown:
         raise InvalidConfig(f"unknown money keys: {', '.join(sorted(unknown))}")
     errors = money_rules.validate(values)
+    if tournament is not None and not errors:
+        errors = money_rules.validate_tournament(values, tournament["start_balance"], tournament["max_stake"])
     if errors:
         raise InvalidConfig("money settings invalid: " + "; ".join(f"{k}: {m}" for k, m in sorted(errors.items())))
     ctl = payload.get("controls")
@@ -131,7 +161,8 @@ def parse_config(payload, account_id):
                         halt_clear_confirmed=bool(hc and hc["step_up_confirmed"]),
                         ladders=ladders, ladder_version=ladder_version)
     return RemoteConfig(version=version, account_id=account_id, enabled=acc["enabled"], channels=dict(chans),
-                        money=dict(values), money_version=money["version"], controls=controls, raw=payload)
+                        money=dict(values), money_version=money["version"], controls=controls, raw=payload,
+                        tournament=tournament)
 
 
 LADDER_ACTIONS = ("cancel", "stop_after_level")
@@ -270,6 +301,17 @@ class SupervisorClient(DashboardClient):
             raise DashboardError("dashboard answered without a worker token")
         return tok
 
+    def tournament_token(self, account_id):
+        """A fresh worker token for one switched-on TOURNAMENT account (config and status only; the bot API never
+        hands out a tournament session)."""
+        url = f"{self.base}/internal/bot/supervisor/accounts/{int(account_id)}/tournament-token"
+        data = self._json(urllib.request.Request(url, data=b"{}", method="POST",
+                                                 headers={"Content-Type": "application/json"}))
+        tok = data.get("token") if isinstance(data, dict) else None
+        if not isinstance(tok, str) or not tok:
+            raise DashboardError("dashboard answered without a worker token")
+        return tok
+
 
 def save_cache(path, payload):
     """Write the last good payload atomically (temp file in the same dir, fsync, rename)."""
@@ -298,7 +340,7 @@ def save_cache(path, payload):
         pass
 
 
-def load_cache(path, account_id):
+def load_cache(path, account_id, parser=None):
     """The cached config if present and still valid for this account, else None."""
     try:
         with open(path) as f:
@@ -309,7 +351,7 @@ def load_cache(path, account_id):
         log.warning("dashboard cache unreadable (%s); ignoring it", type(e).__name__)
         return None
     try:
-        return parse_config(payload, account_id)
+        return (parser or parse_config)(payload, account_id)
     except InvalidConfig as e:
         log.warning("dashboard cache refused: %s", e)
         return None
@@ -348,10 +390,12 @@ class Sync:
     """Where the bot's settings come from in dashboard mode: the dashboard, else the cached last good config, else
     config.json (`base`). Thread-safe enough for its use: one sync loop calls refresh/push."""
 
-    def __init__(self, base, client, cache_path):
+    def __init__(self, base, client, cache_path, parser=None):
         self.base = base
         self.client = client
         self.cache_path = cache_path
+        # parse_config for the demo bot (it refuses every non-demo account); the tournament worker passes its own
+        self.parser = parser or parse_config
         self.current = None
         self.source = "file"
         self.etag = None
@@ -359,7 +403,7 @@ class Sync:
         self.real_refused = False
 
     @classmethod
-    def from_settings(cls, settings, token=None):
+    def from_settings(cls, settings, token=None, parser=None):
         """`token` (a supervisor worker's, held in memory only) wins over the token file."""
         token = token or read_token(settings.dashboard_token_path)
         client = None
@@ -368,13 +412,13 @@ class Sync:
         else:
             client = DashboardClient(settings.dashboard_url, settings.dashboard_account_id, token,
                                      settings.dashboard_timeout_s)
-        sync = cls(settings, client, settings.dashboard_cache_path)
+        sync = cls(settings, client, settings.dashboard_cache_path, parser)
         if client is None:
             sync.last_error = "no dashboard token file"
         return sync
 
     def load_cache(self):
-        cached = load_cache(self.cache_path, self.base.dashboard_account_id)
+        cached = load_cache(self.cache_path, self.base.dashboard_account_id, self.parser)
         if cached is not None:
             self.current, self.source = cached, "cache"
             log.info("dashboard cache loaded: version %s", cached.version)
@@ -393,7 +437,7 @@ class Sync:
             self.source, self.last_error = "dashboard", None
             return False
         try:
-            rc = parse_config(payload, self.base.dashboard_account_id)
+            rc = self.parser(payload, self.base.dashboard_account_id)
         except RealAccountRefused as e:
             self.real_refused = True
             self._failed(f"refused: {e}", level=logging.ERROR)

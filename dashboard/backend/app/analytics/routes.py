@@ -83,8 +83,10 @@ def targets(request: Request, auth: Auth, account: str | None) -> tuple[str, lis
             return "all", [legacy]
         get_db(None)
     with maker() as db:
-        accs = db.scalars(owned(select(PoAccount), PoAccount, auth.user).order_by(PoAccount.id)).all()
-        out = [Target(a.id, account_db_path(settings, a.id), a.label) for a in accs]
+        # tournament accounts count in T units: never added to the demo and real dollars of the total
+        accs = db.scalars(owned(select(PoAccount), PoAccount, auth.user).where(PoAccount.kind != "tournament")
+                          .order_by(PoAccount.id)).all()
+        out = [Target(a.id, account_db_path(settings, a.id), a.label, a.kind) for a in accs]
     if is_owner and legacy.account_id not in {t.account_id for t in out}:
         out.insert(0, legacy)
     if not out:
@@ -158,7 +160,7 @@ def analytics(request: Request, auth: UserAuth,
                                     halted=halt_file_exists(t.path) if t.path else False, data_as_of=as_of)
             out["summary"]["account_id"] = t.account_id
             return {**out, "scope": "account", "account_id": t.account_id, "accounts": None,
-                    "unavailable": unavailable}
+                    "unavailable": unavailable, "kind": t.kind, "unit": "T" if t.kind == "tournament" else "$"}
         out = compute.analytics_for_accounts([(t.account_id, rows) for t, rows in parts], start, end, now=now,
                                              tz=zone, accuracy=accuracy, data_as_of=as_of,
                                              halted=any(t.path and halt_file_exists(t.path) for t, _ in parts))

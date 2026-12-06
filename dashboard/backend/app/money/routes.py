@@ -12,6 +12,7 @@ from fastapi import APIRouter
 from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
+from ..accounts import tournament as tour
 from ..auth.core import AuthError, audit
 from ..auth.deps import DB, ClientInfo, UserAuth, check_recent_2fa, owned
 from ..channels.routes import account_channel_map
@@ -125,18 +126,22 @@ def preview(account_id: int, body: PreviewIn, auth: UserAuth, db: DB) -> Preview
     changes = rules.diff(old, new)
     risky = [d["key"] for d in changes if d["raises_risk"]]
     balance = a.last_test_balance if a.last_test_ok else None
-    return PreviewOut(errors={}, preview=pv.preview(new, body.payout_pct, balance), diff=changes,
-                      risk_raising=risky, needs_step_up=a.kind == "real" and bool(changes),
-                      needs_confirm=a.kind == "real" and bool(risky))
+    guarded = a.kind != "demo"
+    return PreviewOut(errors=tour.money_errors(db, a, new), preview=pv.preview(new, body.payout_pct, balance),
+                      diff=changes, risk_raising=risky, needs_step_up=guarded and bool(changes),
+                      needs_confirm=guarded and bool(risky))
 
 
 @router.put("/{account_id}", response_model=MoneyOut)
 def save(account_id: int, body: SaveIn, auth: UserAuth, db: DB, client: ClientInfo) -> MoneyOut:
-    """Appends a version. REAL: step-up 2FA; a risk-raising change also needs `confirm` equal to the account label.
-    `expected_version` must be the current version (409 `stale` otherwise), so two open forms cannot overwrite
-    each other silently. Saving the same values again changes nothing."""
+    """Appends a version. REAL and TOURNAMENT: step-up 2FA; a risk-raising change also needs `confirm` equal to the
+    account label. A tournament set must also keep the cost cap on and within the start balance, and the base stake
+    within the max stake per order. `expected_version` must be the current version (409 `stale` otherwise), so two
+    open forms cannot overwrite each other silently. Saving the same values again changes nothing."""
     a, email = _load(db, account_id, auth.user, lock=True)
     new, errors = _checked(body.values)
+    if not errors:
+        errors = tour.money_errors(db, a, new)
     if errors:
         msg = " ".join(f"{rules.LABELS[k]}: {m}" for k, m in errors.items())
         raise AuthError(400, "invalid_settings", msg)
@@ -148,11 +153,12 @@ def save(account_id: int, body: SaveIn, auth: UserAuth, db: DB, client: ClientIn
     if not changes:
         return _out(db, a, email)
     risky = [d["key"] for d in changes if d["raises_risk"]]
-    if a.kind == "real":
+    if a.kind != "demo":
         check_recent_2fa(auth)
         if risky and (body.confirm or "").strip() != a.label:
+            what = "a REAL" if a.kind == "real" else "a tournament"
             raise AuthError(400, "confirmation_mismatch",
-                            "This change raises the risk on a REAL account: type the account name exactly to save it.")
+                            f"This change raises the risk on {what} account: type the account name exactly to save it.")
     row = store.add_version(db, a.id, old, new, auth.user.id, "dashboard")
     audit(db, "money_settings_saved", client, auth.user.id, account=a.id, kind=a.kind, account_user=a.user_id,
           version=row.version, changed=row.changed, risk_raising=risky,

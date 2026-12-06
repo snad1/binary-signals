@@ -72,6 +72,9 @@ class StatusIn(BaseModel):
     bot_version: str | None = Field(None, max_length=32)
     daily_pnl: float | None = None
     daily_stop: Literal["loss_stop", "profit_target"] | None = None
+    # tournament workers only
+    mode: Literal["dry", "live"] | None = None
+    tournament_guard: str | None = Field(None, max_length=300)
 
     @field_validator("heartbeat_utc", "balance", "daily_pnl")
     @classmethod
@@ -208,6 +211,24 @@ def worker_token(account_id: int, _: Supervisor, db: DB) -> Response:
         raise AuthError(409, "disabled", "This account is switched off.")
     if account.session_enc is None:
         raise AuthError(409, "no_session", "This account has no session.")
+    token = tokens.issue_worker(db, account)
+    audit(db, "worker_token_issued", None, None, account=account.id, kind=account.kind, account_user=account.user_id)
+    db.commit()
+    return Response(json.dumps({"token": token}), media_type="application/json", headers=NO_STORE)
+
+
+@router.post("/supervisor/accounts/{account_id}/tournament-token")
+def tournament_token(account_id: int, _: Supervisor, db: DB) -> Response:
+    """A fresh worker token for a switched-on TOURNAMENT account (docs/tournament-mode.md): its worker reads its
+    config and reports its status with it. No session is ever handed out for it (the session route refuses every
+    non-demo account), so the worker can only run its dry run. Audited without the token."""
+    account = db.get(PoAccount, account_id, with_for_update=True)
+    if account is None:
+        raise AuthError(404, "not_found", "No such Pocket Option account.")
+    if account.kind != "tournament":
+        raise AuthError(403, "not_tournament", "This is not a tournament account.")
+    if not account.enabled:
+        raise AuthError(409, "disabled", "This account is switched off.")
     token = tokens.issue_worker(db, account)
     audit(db, "worker_token_issued", None, None, account=account.id, kind=account.kind, account_user=account.user_id)
     db.commit()

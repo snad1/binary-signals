@@ -32,12 +32,14 @@ from .dashboard import DashboardError, RealAccountRefused, SupervisorClient, Syn
 from .guard import GuardError, session_fingerprint
 from .signals import SignalSource
 from .store import ForeignDatabase
+from .tournament import TournamentOff, amain_tournament
 
 log = logging.getLogger("po_demo.supervisor")
 
 # a worker that ran this long before crashing starts its back-off from the beginning again
 STABLE_S = 600.0
-REFUSALS = (AuthRefused, GuardError, RealAccountRefused, ForeignDatabase)
+REFUSALS = (AuthRefused, GuardError, RealAccountRefused, ForeignDatabase, TournamentOff)
+TOURNAMENT = "tournament"
 
 
 class SessionChanged(Exception):
@@ -120,6 +122,7 @@ class Supervisor:
         self.workers = {}    # account id -> WorkerControl
         self.backoff = {}    # account id -> (failures, monotonic time it may start again)
         self.refused = {}    # account id -> (fingerprint, why): not started again for that session
+        self.kinds = {}      # account id -> kind from the newest account list
         self._notes = {}
         self.ticks = 0
 
@@ -131,10 +134,15 @@ class Supervisor:
     # ---------- planning ----------
     def plan(self, rows):
         """{account id: (fingerprint or None, reason it must not run or None)}. Running workers keep their
-        session first; otherwise the lowest account id wins a shared session."""
+        session first; otherwise the lowest account id wins a shared session. Tournament accounts get a dry-run
+        worker of their own (no session, no socket) and only while tournament mode is on in config.json."""
         out, seen = {}, {w.fingerprint: aid for aid, w in self.workers.items()}
         for r in sorted(rows, key=lambda r: (r["id"] not in self.workers, r["id"])):
             aid, fp, why = r["id"], None, None
+            self.kinds[aid] = r.get("kind")
+            if r.get("kind") == TOURNAMENT:
+                out[aid] = self._plan_tournament(r)
+                continue
             if r.get("kind") != "demo":
                 why = "REAL account: this demo bot refuses it"
             elif not r.get("enabled"):
@@ -152,6 +160,16 @@ class Supervisor:
                 seen[fp] = aid
             out[aid] = (fp, why)
         return out
+
+    def _plan_tournament(self, r):
+        aid = r["id"]
+        if not self.base.tournament_enabled:
+            return None, "tournament mode is off (tournament_enabled is not true in config.json)"
+        if aid == self.base.legacy_account_id:
+            return None, "the legacy demo account cannot be a tournament account"
+        if not r.get("enabled"):
+            return None, "switched off in the dashboard"
+        return f"{TOURNAMENT}:{aid}", None
 
     async def tick(self):
         """One pass: list the accounts, drain what must stop, start what may run. DashboardError leaves every
@@ -192,14 +210,19 @@ class Supervisor:
 
     # ---------- workers ----------
     async def start(self, aid, fp):
+        tournament = self.kinds.get(aid) == TOURNAMENT
         try:
-            token = await asyncio.to_thread(self.client.worker_token, aid)
+            get = self.client.tournament_token if tournament else self.client.worker_token
+            token = await asyncio.to_thread(get, aid)
         except DashboardError as e:
             self._note(aid, f"no worker token ({e}); trying again later", logging.WARNING)
             return
         w = WorkerControl(aid, fp, self.now())
         w.task = asyncio.create_task(self._run(w, token), name=f"po-worker-{aid}")
         self.workers[aid] = w
+        if tournament:
+            self._note(aid, "tournament worker started (dry run: no session, no Pocket Option socket)")
+            return
         self._note(aid, "worker started" + (" (session from secrets/ssid)" if uses_session_file(self.base, aid)
                                             else " (session from the dashboard)"))
 
@@ -207,6 +230,9 @@ class Supervisor:
         from .bot import amain_dashboard  # here, not at the top: bot.py imports this module
 
         s = worker_settings(self.base, w.account_id)
+        if self.kinds.get(w.account_id) == TOURNAMENT:
+            clock = self.clock_for(w.account_id) if self.clock_for else None
+            return await amain_tournament(self.base, s, token, worker=w, clock=clock.now if clock else time.time)
         sync = Sync.from_settings(s, token=token)
         del token
         load = _read_file(s.secret_path) if uses_session_file(self.base, w.account_id) else sync.client.fetch_session
@@ -297,6 +323,10 @@ def check_supervisor(settings):
         return False
     print(f"supervisor ok: {len(plan)} accounts")
     for aid, (_, why) in sorted(plan.items()):
+        if sup.kinds.get(aid) == TOURNAMENT:
+            print(f"  account {aid} (tournament): " + (f"not run: {why}" if why else
+                  f"would run a DRY RUN (no session, no socket; data in {worker_settings(settings, aid).data_dir})"))
+            continue
         where = "secrets/ssid" if uses_session_file(settings, aid) else "the dashboard"
         print(f"  account {aid}: " + (f"not run: {why}" if why else f"would run (session from {where}, data in "
                                       f"{worker_settings(settings, aid).data_dir})"))

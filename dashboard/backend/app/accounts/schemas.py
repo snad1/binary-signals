@@ -4,7 +4,7 @@ from typing import Literal
 
 from pydantic import BaseModel, Field, field_validator
 
-Kind = Literal["demo", "real"]
+Kind = Literal["demo", "real", "tournament"]
 
 
 def _label(v: str) -> str:
@@ -14,14 +14,48 @@ def _label(v: str) -> str:
     return v
 
 
+class TournamentIn(BaseModel):
+    """A tournament account's tournament. Checked in the route with po_demo.money_rules (the bot's own limits)."""
+    name: str = Field(max_length=120)
+    ref: str | None = Field(default=None, max_length=64)
+    start_balance: float = 100.0
+    max_stake: float = 25.0
+
+    @field_validator("name")
+    @classmethod
+    def clean_name(cls, v: str) -> str:
+        v = " ".join(v.split())
+        if not v:
+            raise ValueError("Give the tournament a name.")
+        return v
+
+    @field_validator("ref")
+    @classmethod
+    def clean_ref(cls, v: str | None) -> str | None:
+        v = (v or "").strip()
+        return v or None
+
+
+class TournamentOut(BaseModel):
+    name: str
+    ref: str | None
+    start_balance: float
+    max_stake: float
+    updated_at: datetime
+
+
 class AccountCreateIn(BaseModel):
     label: str = Field(max_length=120)
     kind: Kind
     # Unconstrained on purpose: a pydantic error would echo the value back. Checked in frames.validate_frame.
-    session_frame: str
+    # Required for DEMO and REAL; a tournament account takes none (it runs as a dry run, with no session).
+    session_frame: str | None = None
     endpoints: list[str] | None = None
     # Owner only: create the account for another user.
     user_id: int | None = None
+    # Tournament only: the account name typed again, and the tournament.
+    confirm: str | None = Field(default=None, max_length=200)
+    tournament: TournamentIn | None = None
 
     @field_validator("label")
     @classmethod
@@ -44,7 +78,7 @@ class AccountPatchIn(BaseModel):
 
 
 class EnableIn(BaseModel):
-    # REAL accounts only: the account label typed again.
+    # REAL and TOURNAMENT accounts: the account label typed again.
     confirm: str | None = Field(default=None, max_length=200)
 
 
@@ -69,6 +103,7 @@ class AccountOut(BaseModel):
     endpoints: list[str]
     created_at: datetime
     last_test: LastTest | None
+    tournament: TournamentOut | None = None
 
 
 class AccountsMetaOut(BaseModel):
@@ -78,3 +113,6 @@ class AccountsMetaOut(BaseModel):
     bot_session_guard: bool
     test_timeout_s: float
     test_min_interval_s: float
+    # tournament accounts: the code's hard ceiling for the max stake per order, and the defaults
+    tournament_stake_hard_max: float = 25.0
+    tournament_defaults: dict[str, float] = {}

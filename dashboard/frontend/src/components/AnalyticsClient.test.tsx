@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 
 import type { Analytics, Claims, Me, PoAccount, RateRow, Summary } from "@/lib/api";
 
-import { AnalyticsClient, analyticsUrl, ClaimsView, FeatureTables } from "./AnalyticsClient";
+import { AnalyticsClient, analyticsUrl, AnalyticsView, ClaimsView, FeatureTables } from "./AnalyticsClient";
 import { BalanceChart, Bars, HBars, RateBars } from "./charts";
 
 // a loaded shared test machine can take over a second for the first render
@@ -228,5 +228,20 @@ describe("charts", () => {
     cleanup();
     render(<BalanceChart points={[]} label="none" />);
     expect(screen.getByText(/Not enough settled orders/)).toBeTruthy();
+  });
+});
+
+describe("tournament dry run", () => {
+  it("shows a tournament account's numbers in T units with the dry-run note", () => {
+    render(<AnalyticsView data={{ ...analytics("account", -2.5), kind: "tournament", unit: "T" }} tz="UTC" />);
+    expect(screen.getByRole("note").textContent).toMatch(/Tournament dry run, in tournament units/);
+    expect(screen.getAllByText("-T2.50").length).toBeGreaterThan(0);
+    expect(document.body.textContent).not.toContain("-$2.50");
+  });
+
+  it("a demo account keeps dollars and no note", () => {
+    render(<AnalyticsView data={analytics("account", -2.5)} tz="UTC" />);
+    expect(screen.queryByRole("note")).toBeNull();
+    expect(screen.getAllByText("-$2.50").length).toBeGreaterThan(0);
   });
 });

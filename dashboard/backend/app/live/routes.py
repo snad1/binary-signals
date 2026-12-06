@@ -18,7 +18,8 @@ from ..auth.core import AuthError, audit
 from ..auth.deps import DB, Auth, ClientInfo, UserAuth, check_recent_2fa, owned
 from ..botapi.inuse import duplicates
 from ..botapi.payload import build_config
-from ..models import BotControl, BotStatus, LadderControl, PoAccount, User
+from ..models import BotControl, BotStatus, LadderControl, PoAccount, TournamentSettings, User
+from ..money import store as money_store
 from ..snapshot import Snapshot, SourceUnavailable
 from . import controls, ladders
 from . import status as st
@@ -32,6 +33,7 @@ from .schemas import (
     LadderControlIn,
     LadderControlState,
     LiveOut,
+    TournamentInfo,
 )
 
 router = APIRouter(prefix="/api/live", tags=["live"])
@@ -86,8 +88,11 @@ def live(request: Request, auth: UserAuth,
         body = st.build(po_path, sig_path, st.halted(target.path), stale_s, now=now)
     else:
         with maker() as db:
+            acc = db.get(PoAccount, target.account_id)
+            depth = (money_store.current_values(money_store.latest(db, acc.id))["max_level"]
+                     if acc is not None and acc.kind == "tournament" else st.BOT_MAX_LEVEL)
             body = st.build(po_path, sig_path, st.halted(target.path), stale_s, now=now,
-                            copied=copied_chats(db, target.account_id))
+                            copied=copied_chats(db, target.account_id), max_level=depth)
             body = _with_controls(db, target.account_id, body)
     return LiveOut(**body, account_id=target.account_id, has_data=True, data_as_of=po.status().snapshot_at,
                    signals_as_of=sig.status().snapshot_at if sig_path else None, max_age_s=po.max_age_s)
@@ -118,7 +123,17 @@ def _bot_link(db: Session, a: PoAccount) -> BotLink | None:
         applied_money_version=row.applied_money_version, latest_money_version=latest["money"]["version"],
         applied_control_version=row.applied_control_version, running=row.running, scheduled=row.scheduled,
         note=row.note, bot_version=row.bot_version, daily_pnl=row.daily_pnl, daily_stop=row.daily_stop,
-        daily_loss_stop=money.get("daily_loss_stop"), daily_profit_target=money.get("daily_profit_target"))
+        daily_loss_stop=money.get("daily_loss_stop"), daily_profit_target=money.get("daily_profit_target"),
+        mode=row.mode, tournament_guard=row.tournament_guard)
+
+
+def _tournament(db: Session, a: PoAccount) -> TournamentInfo | None:
+    if a.kind != "tournament":
+        return None
+    row = db.get(TournamentSettings, a.id)
+    if row is None:
+        return None
+    return TournamentInfo(name=row.name, ref=row.ref, start_balance=row.start_balance, max_stake=row.max_stake)
 
 
 def _out(db: Session, a: PoAccount, email: str, dups: dict[int, int] | None = None,
@@ -132,7 +147,7 @@ def _out(db: Session, a: PoAccount, email: str, dups: dict[int, int] | None = No
         version=row.version if row else 0, state=ControlState(**controls.state(row)),
         updated_at=row.created_at if row else None, updated_by=_email(db, row.created_by) if row else None,
         applied_at=row.applied_at if row else None, bot=_bot_link(db, a), duplicate_of=dups.get(a.id),
-        has_data=has_data)
+        has_data=has_data, tournament=_tournament(db, a), unit="T" if a.kind == "tournament" else "$")
 
 
 def _load(db: Session, auth: Auth, account_id: int, lock: bool = False) -> tuple[PoAccount, str]:
@@ -205,6 +220,9 @@ def ladder_control(account_id: int, ladder_id: int, body: LadderControlIn, reque
     (409 `ladder_not_active` otherwise); an open order is never cancelled (409 `order_open`). Repeating the newest
     request writes nothing. The bot applies it within its poll interval."""
     a, _ = _load(db, auth, account_id, lock=True)
+    if a.kind == "tournament":
+        raise AuthError(409, "not_supported", "A tournament dry run only replays the demo account's ladders; "
+                                              "control the demo ladder instead.")
     step_up_at = None
     if ladders.needs_step_up(a.kind):
         check_recent_2fa(auth)

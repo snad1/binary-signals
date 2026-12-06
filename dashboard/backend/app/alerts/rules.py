@@ -40,6 +40,9 @@ RULES: tuple[RuleDef, ...] = (
             1_000_000, integer=False),
     RuleDef("out_of_sync", "Settings out of sync", "The bot runs another settings version than the newest saved "
                                                    "one for longer than this.", True, "For", "min", 5, 1, 1440),
+    RuleDef("tournament_guard", "Tournament guard tripped",
+            "Tournament accounts: the tournament worker's guard stopped it (for example an order confirmed on the "
+            "real balance). It stays stopped until the HALT file is removed by hand.", True),
 )
 BY_KEY = {r.key: r for r in RULES}
 # one-off rules: sent once per ladder, no "resolved" message

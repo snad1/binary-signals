@@ -71,17 +71,28 @@ function AddAccount({ meta, users, meId }: { meta: PoAccountsMeta; users: UserRo
   const [frame, setFrame] = useState("");
   const [endpoints, setEndpoints] = useState(meta.default_endpoints.demo.join("\n"));
   const [userId, setUserId] = useState(meId);
+  const [tName, setTName] = useState("");
+  const [tRef, setTRef] = useState("");
+  const [tStart, setTStart] = useState(String(meta.tournament_defaults?.start_balance ?? 100));
+  const [tMax, setTMax] = useState(String(meta.tournament_defaults?.max_stake ?? 25));
+  const [confirming, setConfirming] = useState(false);
+  const isTournament = kind === "tournament";
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
   function pickKind(k: PoKind) {
     setKind(k);
-    setEndpoints(meta.default_endpoints[k].join("\n"));
+    setEndpoints((meta.default_endpoints[k] ?? []).join("\n"));
   }
 
   async function submit(e: FormEvent) {
     e.preventDefault();
+    if (isTournament) setConfirming(true);
+    else await send(null);
+  }
+
+  async function send(confirm: string | null) {
     setBusy(true);
     setError(null);
     setDone(null);
@@ -90,13 +101,25 @@ function AddAccount({ meta, users, meId }: { meta: PoAccountsMeta; users: UserRo
     try {
       const acc = await apiFetch<PoAccount>("/api/po-accounts", {
         method: "POST",
-        body: {
-          label,
-          kind,
-          session_frame: sessionFrame,
-          endpoints: lines(endpoints),
-          ...(userId !== meId ? { user_id: userId } : {}),
-        },
+        body: isTournament
+          ? {
+              label,
+              kind,
+              confirm,
+              tournament: {
+                name: tName,
+                ref: tRef.trim() || null,
+                start_balance: Number(tStart),
+                max_stake: Number(tMax),
+              },
+            }
+          : {
+              label,
+              kind,
+              session_frame: sessionFrame,
+              endpoints: lines(endpoints),
+              ...(userId !== meId ? { user_id: userId } : {}),
+            },
       });
       setDone(`Added "${acc.label}". It is off until you switch it on.`);
       setLabel("");
@@ -116,7 +139,7 @@ function AddAccount({ meta, users, meId }: { meta: PoAccountsMeta; users: UserRo
           <div className="flex flex-col gap-1.5">
             <span className="text-p3 text-fg">Type</span>
             <div className="flex gap-2" role="radiogroup" aria-label="Account type">
-              {(["demo", "real"] as const).map((k) => (
+              {(users ? (["demo", "real", "tournament"] as const) : (["demo", "real"] as const)).map((k) => (
                 <Button
                   key={k}
                   role="radio"
@@ -130,7 +153,7 @@ function AddAccount({ meta, users, meId }: { meta: PoAccountsMeta; users: UserRo
             </div>
           </div>
         </div>
-        {users ? (
+        {users && !isTournament ? (
           <div className="flex flex-col gap-1.5">
             <label htmlFor="acc-user" className="text-p3 text-fg">
               For user
@@ -155,17 +178,58 @@ function AddAccount({ meta, users, meId }: { meta: PoAccountsMeta; users: UserRo
             account name typed again. Real socket URLs are not confirmed yet: add them only when you know them.
           </Alert>
         ) : null}
-        <SessionField id="acc-session" value={frame} onChange={setFrame} />
-        <EndpointsField id="acc-endpoints" value={endpoints} onChange={setEndpoints} />
-        <p className="text-p2 text-subtle">Allowed hosts: {meta.allowed_domains.join(", ")} (wss:// only).</p>
+        {isTournament ? (
+          <>
+            <Alert tone="warning">
+              Tournament accounts run as a DRY RUN: the bot works out what it would trade in the tournament (in T units,
+              from the start balance below) on the demo account&apos;s own signals and results, and never sends an order.
+              No session is stored. Adding one asks for a 2FA code and the account name typed again. Re-buys are never
+              made. See docs/tournament-mode.md.
+            </Alert>
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field id="t-name" label="Tournament" maxLength={120} value={tName} onChange={(e) => setTName(e.target.value)} />
+              <Field id="t-ref" label="Tournament id (optional)" maxLength={64} value={tRef} onChange={(e) => setTRef(e.target.value)} />
+              <Field id="t-start" label="Start balance (T)" inputMode="decimal" value={tStart} onChange={(e) => setTStart(e.target.value)} />
+              <Field
+                id="t-max"
+                label={`Max stake per order (T, at most ${meta.tournament_stake_hard_max ?? 25})`}
+                inputMode="decimal"
+                value={tMax}
+                onChange={(e) => setTMax(e.target.value)}
+              />
+            </div>
+          </>
+        ) : (
+          <>
+            <SessionField id="acc-session" value={frame} onChange={setFrame} />
+            <EndpointsField id="acc-endpoints" value={endpoints} onChange={setEndpoints} />
+            <p className="text-p2 text-subtle">Allowed hosts: {meta.allowed_domains.join(", ")} (wss:// only).</p>
+          </>
+        )}
         {error ? <Alert>{error}</Alert> : null}
         {done ? <Alert tone="success">{done}</Alert> : null}
         <div>
-          <Button type="submit" disabled={busy || !label.trim() || !frame.trim()}>
+          <Button type="submit" disabled={busy || !label.trim() || (isTournament ? !tName.trim() : !frame.trim())}>
             {busy ? "Adding" : "Add account"}
           </Button>
         </div>
       </form>
+      {confirming ? (
+        <ConfirmDialog
+          title="Add a tournament account?"
+          confirmLabel="Add"
+          danger
+          typeToConfirm={label}
+          onCancel={() => setConfirming(false)}
+          onConfirm={(typed) => {
+            setConfirming(false);
+            void send(typed);
+          }}
+        >
+          Tournament trading would use your REAL, verified Pocket Option account. This version only runs a dry run and
+          never sends an order. You will also be asked for a 2FA code.
+        </ConfirmDialog>
+      ) : null}
     </Panel>
   );
 }
@@ -201,7 +265,7 @@ function AccountCard({ acc, meta }: { acc: PoAccount; meta: PoAccountsMeta }) {
 
   function toggle() {
     if (acc.enabled) void act("toggle", `${base}/disable`, { method: "POST" });
-    else if (acc.kind === "real") setDialog("enable-real");
+    else if (acc.kind !== "demo") setDialog("enable-real");
     else void act("toggle", `${base}/enable`, { method: "POST", body: {} });
   }
 
@@ -227,18 +291,24 @@ function AccountCard({ acc, meta }: { acc: PoAccount; meta: PoAccountsMeta }) {
     <li className="flex flex-col gap-3 rounded-md border border-border-subtle bg-surface-raised p-4" aria-label={acc.label}>
       <div className="flex flex-wrap items-center gap-3">
         <h3 className="text-p3 font-semibold">{acc.label}</h3>
-        <Tag tone={acc.kind === "real" ? "danger" : "primary"}>{acc.kind.toUpperCase()}</Tag>
+        <Tag tone={acc.kind === "real" ? "danger" : acc.kind === "tournament" ? "warning" : "primary"}>
+          {acc.kind.toUpperCase()}
+        </Tag>
+        {acc.kind === "tournament" ? <Tag tone="neutral">DRY RUN</Tag> : null}
         <div className="ml-auto flex items-center gap-2 text-p2 text-muted">
           {acc.enabled ? "On" : "Off"}
           <Switch
             on={acc.enabled}
             label={`${acc.label} ${acc.enabled ? "on" : "off"}`}
-            disabled={busy !== null || !acc.has_session}
+            disabled={busy !== null || (acc.kind !== "tournament" && !acc.has_session)}
             onChange={toggle}
           />
         </div>
       </div>
-      <dl className="grid gap-x-6 gap-y-1 text-p2 sm:grid-cols-2">
+      {acc.kind === "tournament" && acc.tournament ? (
+        <TournamentInfo acc={acc} meta={meta} />
+      ) : null}
+      <dl className={`grid gap-x-6 gap-y-1 text-p2 sm:grid-cols-2 ${acc.kind === "tournament" ? "hidden" : ""}`}>
         <div>
           <dt className="inline text-muted">Session: </dt>
           <dd className="inline">
@@ -310,6 +380,8 @@ function AccountCard({ acc, meta }: { acc: PoAccount; meta: PoAccountsMeta }) {
         </form>
       ) : null}
       <div className="flex flex-wrap gap-2">
+        {acc.kind === "tournament" ? null : (
+          <>
         <Button
           variant="secondary"
           disabled={busy !== null || acc.kind !== "demo" || !acc.has_session}
@@ -324,6 +396,8 @@ function AccountCard({ acc, meta }: { acc: PoAccount; meta: PoAccountsMeta }) {
         <Button variant="secondary" disabled={busy !== null} onClick={() => setEditing(true)}>
           Edit URLs
         </Button>
+          </>
+        )}
         <Button variant="danger" disabled={busy !== null} onClick={() => setDialog("delete")}>
           Delete
         </Button>
@@ -347,7 +421,7 @@ function AccountCard({ acc, meta }: { acc: PoAccount; meta: PoAccountsMeta }) {
       ) : null}
       {dialog === "enable-real" ? (
         <ConfirmDialog
-          title="Switch on a REAL account?"
+          title={acc.kind === "tournament" ? "Switch on a tournament account?" : "Switch on a REAL account?"}
           confirmLabel="Switch on"
           danger
           typeToConfirm={acc.label}
@@ -357,7 +431,9 @@ function AccountCard({ acc, meta }: { acc: PoAccount; meta: PoAccountsMeta }) {
             void act("toggle", `${base}/enable`, { method: "POST", body: { confirm: typed } });
           }}
         >
-          This account trades real money once the bot uses it. You will also be asked for a 2FA code.
+          {acc.kind === "tournament"
+            ? "The tournament worker starts its dry run (it never sends an order in this version). You will also be asked for a 2FA code."
+            : "This account trades real money once the bot uses it. You will also be asked for a 2FA code."}
         </ConfirmDialog>
       ) : null}
       {dialog === "delete" ? (
@@ -432,5 +508,84 @@ export function AccountsClient() {
         users={isOwner ? (users.data?.filter((u) => !u.disabled) ?? null) : null}
       />
     </div>
+  );
+}
+
+/** A tournament account's tournament, editable by the owner (step-up; the money set must still fit). */
+function TournamentInfo({ acc, meta }: { acc: PoAccount; meta: PoAccountsMeta }) {
+  const qc = useQueryClient();
+  const t = acc.tournament!;
+  const [editing, setEditing] = useState(false);
+  const [name, setName] = useState(t.name);
+  const [ref, setRef] = useState(t.ref ?? "");
+  const [start, setStart] = useState(String(t.start_balance));
+  const [max, setMax] = useState(String(t.max_stake));
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    setError(null);
+    try {
+      await apiFetch<PoAccount>(`/api/po-accounts/${acc.id}/tournament`, {
+        method: "PUT",
+        body: { name, ref: ref.trim() || null, start_balance: Number(start), max_stake: Number(max) },
+      });
+      await qc.invalidateQueries({ queryKey: ACCOUNTS_KEY });
+      setEditing(false);
+    } catch (err) {
+      setError(errorText(err, "Could not save the tournament."));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  if (!editing) {
+    return (
+      <div className="flex flex-wrap items-center gap-x-6 gap-y-1 text-p2">
+        <span>
+          <span className="text-muted">Tournament: </span>
+          {t.name}
+          {t.ref ? <span className="text-muted"> (id {t.ref})</span> : null}
+        </span>
+        <span>
+          <span className="text-muted">Start balance: </span>
+          {money(t.start_balance, "T")}
+        </span>
+        <span>
+          <span className="text-muted">Max stake: </span>
+          {money(t.max_stake, "T")}
+        </span>
+        <Button variant="secondary" onClick={() => setEditing(true)}>
+          Edit tournament
+        </Button>
+      </div>
+    );
+  }
+  return (
+    <form onSubmit={save} className="flex flex-col gap-3" aria-label={`Tournament of ${acc.label}`}>
+      <div className="grid gap-4 sm:grid-cols-2">
+        <Field id={`tn-${acc.id}`} label="Tournament" maxLength={120} value={name} onChange={(e) => setName(e.target.value)} />
+        <Field id={`tr-${acc.id}`} label="Tournament id (optional)" maxLength={64} value={ref} onChange={(e) => setRef(e.target.value)} />
+        <Field id={`ts-${acc.id}`} label="Start balance (T)" inputMode="decimal" value={start} onChange={(e) => setStart(e.target.value)} />
+        <Field
+          id={`tm-${acc.id}`}
+          label={`Max stake per order (T, at most ${meta.tournament_stake_hard_max ?? 25})`}
+          inputMode="decimal"
+          value={max}
+          onChange={(e) => setMax(e.target.value)}
+        />
+      </div>
+      {error ? <Alert>{error}</Alert> : null}
+      <div className="flex gap-2">
+        <Button type="submit" disabled={busy || !name.trim()}>
+          Save tournament
+        </Button>
+        <Button variant="secondary" onClick={() => setEditing(false)}>
+          Cancel
+        </Button>
+      </div>
+    </form>
   );
 }

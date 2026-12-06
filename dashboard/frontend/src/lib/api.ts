@@ -211,7 +211,16 @@ export interface AuditRow {
   detail: Record<string, unknown>;
 }
 
-export type PoKind = "demo" | "real";
+export type PoKind = "demo" | "real" | "tournament";
+
+/** A tournament account's tournament (T units). */
+export interface Tournament {
+  name: string;
+  ref: string | null;
+  start_balance: number;
+  max_stake: number;
+  updated_at?: string;
+}
 
 /** A Pocket Option account as the API returns it: metadata only, never the session frame. */
 export interface PoAccount {
@@ -233,6 +242,7 @@ export interface PoAccount {
     is_demo: boolean | null;
     error: string | null;
   } | null;
+  tournament?: Tournament | null;
 }
 
 export interface PoAccountsMeta {
@@ -241,6 +251,8 @@ export interface PoAccountsMeta {
   bot_session_guard: boolean;
   test_timeout_s: number;
   test_min_interval_s: number;
+  tournament_stake_hard_max?: number;
+  tournament_defaults?: { start_balance?: number; max_stake?: number };
 }
 
 export type ChannelFormat = "generic" | "po_signal_bot" | "custom";
@@ -572,6 +584,9 @@ export interface BotLink {
   /** The limits saved on the Money page; null = off. */
   daily_loss_stop?: number | null;
   daily_profit_target?: number | null;
+  /** Tournament workers: "dry" (replays a demo account, never trades) or "live", and the guard's reason if tripped. */
+  mode?: "dry" | "live" | null;
+  tournament_guard?: string | null;
 }
 
 export interface AccountControl {
@@ -593,6 +608,9 @@ export interface AccountControl {
   duplicate_of?: number | null;
   /** Whether a bot has written data for this account yet. */
   has_data?: boolean | null;
+  /** Tournament accounts: their tournament, and the money unit ("T" tournament units, "$" otherwise). */
+  tournament?: Omit<Tournament, "updated_at"> | null;
+  unit?: string;
 }
 
 export interface ControlVersion {
@@ -678,6 +696,9 @@ export interface Analytics {
   features: FeatureTable[];
   first_entries: number;
   min_n: number;
+  /** One account's kind and money unit: "T" for a tournament account (its dry run), "$" otherwise. */
+  kind?: PoKind | null;
+  unit?: string;
 }
 
 export interface ClaimRate {

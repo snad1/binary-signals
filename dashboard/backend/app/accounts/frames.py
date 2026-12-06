@@ -15,7 +15,7 @@ MAX_ENDPOINTS = 8
 MAX_URL_LEN = 300
 FINGERPRINT_SHOWN = 8
 
-DEFAULT_ENDPOINTS: dict[str, tuple[str, ...]] = {"demo": DEMO_URLS, "real": ()}
+DEFAULT_ENDPOINTS: dict[str, tuple[str, ...]] = {"demo": DEMO_URLS, "real": (), "tournament": ()}
 
 
 class BadFrame(ValueError):

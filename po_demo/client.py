@@ -44,9 +44,9 @@ class POClient:
     event with isDemo 1 on the CURRENT connection; it resets on every disconnect."""
 
     def __init__(self, auth_frame, guard, urls, connect=None, ready_timeout=45.0, idle_timeout=120.0):
-        parse_auth_frame(auth_frame)   # GuardError for a non-demo frame, before any socket exists
+        self._check_frame(auth_frame)   # GuardError for a non-demo frame, before any socket exists
         for u in urls:
-            check_url(u)
+            self._check_host(u)
         self.guard = guard
         self._auth = auth_frame.strip()
         self.urls = tuple(urls)
@@ -73,6 +73,14 @@ class POClient:
     def __repr__(self):
         return f"<POClient url={self.url!r} demo_ok={self.demo_ok}>"
 
+    def _check_frame(self, auth_frame):
+        """The demo lock's frame check (isDemo 1, a session). A tournament client brings its own."""
+        parse_auth_frame(auth_frame)
+
+    def _check_host(self, url):
+        """The demo lock's host check (wss:// on a demo host). Returns the host."""
+        return check_url(url)
+
     def _reset_session(self):
         self.authed = False
         self.demo_ok = False
@@ -94,7 +102,7 @@ class POClient:
         if self.halted:
             raise self.halted
         for url in self.urls:
-            host = check_url(url)
+            host = self._check_host(url)
             try:
                 ws = await self._connect_fn(url, extra_headers=HEADERS, open_timeout=20, max_size=2 ** 22)
             except Exception as e:  # noqa: BLE001 - DNS, TLS and handshake errors all mean: try the next host
@@ -321,6 +329,10 @@ class POClient:
         if not (self.connected and self.demo_ok):
             raise NotReady("no demo-verified connection")
         frame = protocol.open_order_frame(asset, amount, action, request_id, expiry_s)
+        return await self._place(frame, asset, amount, request_id, timeout)
+
+    async def _place(self, frame, asset, amount, request_id, timeout):
+        """Send a built order frame (through the guard's send check) and wait for its open reply."""
         fut = asyncio.get_running_loop().create_future()
         self._open_waiters[request_id] = (fut, asset, round(float(amount), 2))
         try:

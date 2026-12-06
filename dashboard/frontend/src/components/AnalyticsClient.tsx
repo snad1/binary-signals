@@ -5,7 +5,7 @@ import { useState, useSyncExternalStore } from "react";
 
 import type { Analytics, AssetRow, Claims, ClaimsChannel, FeatureTable, PoAccount } from "@/lib/api";
 import { ApiError, getJson } from "@/lib/api";
-import { dateTime, level, money, pct, signedMoney } from "@/lib/format";
+import { dateTime, level, money as fmtMoney, pct, signedMoney as fmtSigned } from "@/lib/format";
 import { browserTimeZone, offsetLabel, presetRange, rangeQuery, type UtcRange } from "@/lib/range";
 
 import { useMe } from "./AuthGate";
@@ -157,31 +157,50 @@ function topBottom(assets: AssetRow[], n = 10): AssetRow[] {
   return [...assets.slice(0, n), ...assets.slice(-n)];
 }
 
+/** Money formatters in the account's unit: "T" for a tournament dry run, "$" otherwise. */
+function fmt(unit: string | undefined) {
+  const u = unit ?? "$";
+  return {
+    money: (x: number | null | undefined) => fmtMoney(x, u),
+    signedMoney: (x: number | null | undefined) => fmtSigned(x, u),
+  };
+}
+
 /** Everything /api/analytics returns, as cards, charts and tables. */
 export function AnalyticsView({ data, tz }: { data: Analytics; tz: string }) {
   const s = data.summary;
+  const unit = data.unit ?? "$";
+  const { money } = fmt(unit);
   const payout = data.features.find((f) => f.key === "payout")?.rows ?? [];
   const hours = data.features.find((f) => f.key === "hour")?.rows ?? [];
   return (
     <div className="flex flex-col gap-5">
+      {data.kind === "tournament" ? (
+        <div role="note" className="rounded-md border border-warning-strong bg-warning-bg px-4 py-3 text-p1 text-warning">
+          Tournament dry run, in tournament units (T): what the tournament would have traded on the demo account&apos;s
+          own ladders and results. Nothing here was sent to Pocket Option, and it is never added to the demo total.
+        </div>
+      ) : null}
       {data.unavailable.length ? (
         <div role="alert" className="rounded-md border border-warning-strong bg-warning-bg px-4 py-3 text-p1 text-warning">
           {`Not readable right now, left out of the total: account ${data.unavailable.join(", ")}.`}
         </div>
       ) : null}
       {data.accounts ? <AccountsTable data={data} /> : null}
-      <SummaryView data={s} tz={tz} dayZone={data.tz} />
+      <SummaryView data={s} tz={tz} dayZone={data.tz} unit={unit} />
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <Panel title="Balance and drawdown">
           <BalanceChart
             points={data.balance_curve}
+            unit={unit}
             label={`Balance after each settled order; red = drop from the high (biggest ${money(s.biggest_drop)})`}
           />
         </Panel>
         <Panel title={`P&L per day (${data.tz})`}>
           <Bars
             label="Profit or loss of the ladders that started that day"
+            format={fmt(unit).signedMoney}
             bars={s.per_day.map((d) => ({ label: d.date.slice(5), value: d.pnl, hint: `${d.ladders} ladders` }))}
           />
         </Panel>
@@ -194,7 +213,7 @@ export function AnalyticsView({ data, tz }: { data: Analytics; tz: string }) {
           />
         </Panel>
         <Panel title="P&L by channel">
-          <HBars label="Profit or loss per source" bars={s.channels.map((c) => ({ label: c.name, value: c.pnl }))} />
+          <HBars unit={unit} label="Profit or loss per source" bars={s.channels.map((c) => ({ label: c.name, value: c.pnl }))} />
         </Panel>
         <Panel title="First entry right, by payout">
           <RateBars rows={payout} label="Bar = win rate, line = 95% interval, yellow tick = break-even at that payout" />
@@ -205,7 +224,7 @@ export function AnalyticsView({ data, tz }: { data: Analytics; tz: string }) {
       </div>
 
       <Panel title="P&L by asset (best and worst 10)">
-        <HBars label="Profit or loss per Pocket Option asset" bars={topBottom(data.assets).map((a) => ({ label: a.asset, value: a.pnl }))} />
+        <HBars unit={unit} label="Profit or loss per Pocket Option asset" bars={topBottom(data.assets).map((a) => ({ label: a.asset, value: a.pnl }))} />
       </Panel>
 
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
@@ -213,13 +232,14 @@ export function AnalyticsView({ data, tz }: { data: Analytics; tz: string }) {
         <StoppedPanel data={data} tz={tz} />
       </div>
 
-      <AssetsTable assets={data.assets} />
+      <AssetsTable assets={data.assets} unit={unit} />
       <FeatureTables tables={data.features} minN={data.min_n} total={data.first_entries} />
     </div>
   );
 }
 
 function AccountsTable({ data }: { data: Analytics }) {
+  const { money, signedMoney } = fmt("$");
   return (
     <Panel title="Per account">
       <div className="overflow-x-auto">
@@ -280,6 +300,7 @@ function SkipsPanel({ data }: { data: Analytics }) {
 
 function StoppedPanel({ data, tz }: { data: Analytics; tz: string }) {
   const st = data.stopped;
+  const { signedMoney } = fmt(data.unit);
   return (
     <Panel title={`Stopped early: ${st.count} (${signedMoney(st.pnl)})`}>
       {st.count ? (
@@ -313,7 +334,8 @@ function StoppedPanel({ data, tz }: { data: Analytics; tz: string }) {
   );
 }
 
-function AssetsTable({ assets }: { assets: AssetRow[] }) {
+function AssetsTable({ assets, unit }: { assets: AssetRow[]; unit: string }) {
+  const { signedMoney } = fmt(unit);
   return (
     <Panel title="Per asset">
       {assets.length ? (

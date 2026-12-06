@@ -494,7 +494,7 @@ class Bot:
         tries = 0
         while True:
             try:
-                opened = await self.c.place_order(asset, stake, action, rid, expiry, cfg.open_timeout_s)
+                opened = await self._send_order(asset, stake, action, rid, expiry, cfg.open_timeout_s)
                 break
             except OrderRejected as e:
                 # A failopenOrder means nothing was opened, so resending is safe. PO answered IncorrectExpTime to
@@ -531,6 +531,11 @@ class Bot:
             self.s.set_order(oid, status="unknown", note="no close event")
             raise LadderAbort(f"deal {did} never reported closed") from None
         return self._settle(oid, deal, action, stake, pct_used)
+
+    async def _send_order(self, asset, stake, action, rid, expiry, timeout):
+        """The one place a ladder sends an order: the demo client's openOrder (isDemo 1, checked by the guard).
+        The tournament bot overrides it with its own targeted order path."""
+        return await self.c.place_order(asset, stake, action, rid, expiry, timeout)
 
     def _settle(self, oid, deal, action, stake, pct):
         if not self._logged_deal_keys:

@@ -23,7 +23,7 @@ PAYLOAD_WINDOW = timedelta(days=8)
 
 
 def needs_step_up(kind: str) -> bool:
-    return kind == "real"
+    return kind != "demo"
 
 
 def latest(db: Session, account_id: int, since: Any = None) -> dict[int, LadderControl]:

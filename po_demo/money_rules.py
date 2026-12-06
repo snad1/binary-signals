@@ -100,6 +100,48 @@ def validate(v: dict[str, Any]) -> dict[str, str]:
     return err
 
 
+# Tournament accounts (free Pocket Option tournaments, T units, never a re-buy). The hard stake ceiling is a code
+# constant: the dashboard refuses a higher max stake, and po_demo's config can only lower it.
+TOURNAMENT_STAKE_HARD_MAX = 25.0
+TOURNAMENT_START_BALANCE = 100.0
+TOURNAMENT_MAX_START_BALANCE = 1_000_000.0
+TOURNAMENT_DEFAULT_MAX_STAKE = 25.0
+# Sized for a T100 balance: base T1, Martingale up to MG4 (at 85% payout 1, 2.18, 4.74, 10.31, 22.44; a full loss
+# costs T40.67), and a full-ladder-cost cap of T45 so a ladder only starts when its full loss fits that.
+TOURNAMENT_DEFAULTS: dict[str, Any] = {
+    **DEFAULTS,
+    "max_level": 4,
+    "max_ladder_cost": 45.0,
+}
+
+
+def validate_tournament(v: dict[str, Any], start_balance: float, max_stake: float) -> dict[str, str]:
+    """Extra rules for a tournament account's money set, on top of `validate`: the full-ladder-cost cap must be on
+    and fit the start balance, and the base stake must fit the max stake per order."""
+    err: dict[str, str] = {}
+    cap = v.get("max_ladder_cost")
+    if cap is None:
+        err["max_ladder_cost"] = "A tournament account needs the ladder cost cap switched on."
+    elif _num(cap) and cap > start_balance:
+        err["max_ladder_cost"] = f"At most the tournament start balance ({start_balance:g})."
+    base = v.get("base_stake")
+    if _num(base) and base > max_stake:
+        err["base_stake"] = f"At most the max stake per order ({max_stake:g})."
+    return err
+
+
+def check_tournament_limits(start_balance: Any, max_stake: Any) -> dict[str, str]:
+    """{field: message} for a tournament's start balance and max stake per order; empty when both are fine."""
+    err: dict[str, str] = {}
+    if not _num(start_balance) or not 1 <= start_balance <= TOURNAMENT_MAX_START_BALANCE:
+        err["start_balance"] = f"Between 1 and {TOURNAMENT_MAX_START_BALANCE:,.0f}."
+    if not _num(max_stake) or not MIN_STAKE <= max_stake <= TOURNAMENT_STAKE_HARD_MAX:
+        err["max_stake"] = f"Between {MIN_STAKE:g} and the hard ceiling {TOURNAMENT_STAKE_HARD_MAX:g}."
+    elif not _cents(max_stake):
+        err["max_stake"] = "Use at most 2 decimals."
+    return err
+
+
 def to_po_config(v: dict[str, Any]) -> dict[str, Any]:
     """The money keys of the po-demo config.json these values would give, in po_demo.config.Settings units.
     Caps that are off become OFF_VALUE, as in the live file. The daily stop and target have no bot setting yet."""

@@ -11,6 +11,7 @@ from typing import Any
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from ..accounts import tournament
 from ..channels.routes import account_channel_map
 from ..live import controls, ladders
 from ..models import BotControl, PoAccount
@@ -52,4 +53,7 @@ def build_config(db: Session, account: PoAccount) -> dict[str, Any]:
                      "halt_clear": _halt_clear(db, account.id, st["halt_clear_requested_at"])},
         "ladder_controls": ladders.payload(db, account.id),
     }
+    t = tournament.payload(db, account)
+    if t is not None:
+        content["tournament"] = t
     return {**content, "version": version_of(content)}

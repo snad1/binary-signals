@@ -31,6 +31,8 @@ class StatusFacts:
     mismatch_since: float | None
     daily_stop: str | None
     daily_pnl: float | None
+    mode: str | None = None
+    tournament_guard: str | None = None
 
 
 @dataclass
@@ -45,6 +47,7 @@ class Facts:
     halt_file: bool = False
     status: StatusFacts | None = None
     latest_version: str | None = None
+    kind: str = "demo"
 
 
 @dataclass
@@ -121,7 +124,7 @@ def evaluate(f: Facts, rules: dict[str, Effective], now: float) -> Result:
                 f"The bot has sent no status report for {int((now - s.received_at) // 60)} min (last at "
                 f"{hhmm(s.received_at)}). It may be stopped or unable to reach the dashboard.")
 
-    if "disconnected" in on:
+    if "disconnected" in on and not (f.kind == "tournament" and s is not None and s.mode == "dry"):
         res.checked.add("disconnected")
         if live is not None and not (live.connected and live.demo_verified):
             mins = on["disconnected"]
@@ -200,6 +203,15 @@ def evaluate(f: Facts, rules: dict[str, Effective], now: float) -> Result:
             add("out_of_sync", "version", "settings out of sync",
                 f"The bot has run another settings version than the newest saved one since {hhmm(since)} (more than "
                 f"{mins:g} min). Saved changes do not apply until it picks them up.", since=since, min_s=mins * 60)
+
+    if "tournament_guard" in on and f.kind == "tournament":
+        res.checked.add("tournament_guard")
+        why = s.tournament_guard if s is not None and s.tournament_guard else None
+        if why or f.halt_file or (s is not None and s.halted):
+            add("tournament_guard", "guard", "TOURNAMENT GUARD TRIPPED",
+                f"The tournament worker stopped itself and will not start again until the HALT file in its data "
+                f"directory is removed by hand.{f' Reason: {why}.' if why else ''} Check the Pocket Option account's "
+                f"REAL balance and trade history before anything else.")
     return res
 
 
@@ -212,6 +224,7 @@ RESOLVED = {
     "daily_stop": "The daily stop is over (a new UTC day, or the limit changed).",
     "low_balance": "The balance is back at or above your alert level.",
     "out_of_sync": "The bot runs the newest saved settings again.",
+    "tournament_guard": "The tournament worker's HALT file is gone.",
 }
 
 

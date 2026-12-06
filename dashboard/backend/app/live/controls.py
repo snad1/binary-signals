@@ -19,7 +19,7 @@ DEFAULT = {"new_ladders": "allowed", "stop_after_current": False, "halt_clear_re
 
 
 def needs_step_up(action: str, kind: str) -> bool:
-    return kind == "real" or action in STEP_UP_ALWAYS
+    return kind != "demo" or action in STEP_UP_ALWAYS
 
 
 def latest(db: Session, account_id: int) -> BotControl | None:
