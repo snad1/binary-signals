@@ -16,7 +16,7 @@ const W = 800;
 const H = 220;
 
 /** Balance after each settled order, the running peak dashed, and the gap between them (drawdown) shaded red. */
-export function BalanceChart({ points, label }: { points: CurvePoint[]; label: string }) {
+export function BalanceChart({ points, label, unit = "$" }: { points: CurvePoint[]; label: string; unit?: string }) {
   if (points.length < 2) return <p className="text-p1 text-muted">Not enough settled orders for a curve.</p>;
   const lo = Math.min(...points.map((p) => p.balance));
   const hi = Math.max(...points.map((p) => p.peak));
@@ -32,8 +32,8 @@ export function BalanceChart({ points, label }: { points: CurvePoint[]; label: s
   return (
     <figure className="flex flex-col gap-1">
       <div className="flex justify-between text-p2 text-muted">
-        <span>high {money(hi)}</span>
-        <span>low {money(lo)}</span>
+        <span>high {money(hi, unit)}</span>
+        <span>low {money(lo, unit)}</span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} preserveAspectRatio="none" role="img" aria-label={label} className="h-56 w-full">
         <polygon data-testid="drawdown" points={`${peak} ${back}`} className="fill-danger/25" />
@@ -106,7 +106,7 @@ export function Bars({
 }
 
 /** Horizontal money bars (best on top), for P&L by asset or channel. */
-export function HBars({ bars, label }: { bars: Bar[]; label: string }) {
+export function HBars({ bars, label, unit = "$" }: { bars: Bar[]; label: string; unit?: string }) {
   if (!bars.length) return <p className="text-p1 text-muted">Nothing in this range.</p>;
   const max = Math.max(...bars.map((b) => Math.abs(b.value)), 1e-9);
   return (
@@ -126,7 +126,7 @@ export function HBars({ bars, label }: { bars: Bar[]; label: string }) {
               />
             </div>
             <span className={`text-right tabular-nums ${b.value < 0 ? "text-danger" : "text-success"}`}>
-              {signedMoney(b.value)}
+              {signedMoney(b.value, unit)}
             </span>
           </div>
         );

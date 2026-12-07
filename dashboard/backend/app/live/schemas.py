@@ -160,6 +160,16 @@ class BotLink(BaseModel):
     daily_stop: Literal["loss_stop", "profit_target"] | None = None
     daily_loss_stop: float | None = None
     daily_profit_target: float | None = None
+    # tournament workers (0012): "dry" or "live", and the tournament guard's reason when it tripped
+    mode: str | None = None
+    tournament_guard: str | None = None
+
+
+class TournamentInfo(BaseModel):
+    name: str
+    ref: str | None
+    start_balance: float
+    max_stake: float
 
 
 class AccountControl(BaseModel):
@@ -180,6 +190,9 @@ class AccountControl(BaseModel):
     duplicate_of: int | None = None
     # whether a bot has written data for this account yet (None when not looked up)
     has_data: bool | None = None
+    # tournament accounts: their tournament, and the unit money is shown in ("T" tournament units, else "$")
+    tournament: TournamentInfo | None = None
+    unit: str = "$"
 
 
 class ControlIn(BaseModel):

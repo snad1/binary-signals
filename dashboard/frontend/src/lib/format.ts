@@ -1,12 +1,13 @@
-export function money(x: number | null | undefined): string {
+/** Money in dollars, or in tournament units with `unit` "T" (shown as T12.50). */
+export function money(x: number | null | undefined, unit = "$"): string {
   if (x === null || x === undefined) return "-";
   const abs = Math.abs(x).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-  return `${x < 0 ? "-" : ""}$${abs}`;
+  return `${x < 0 ? "-" : ""}${unit}${abs}`;
 }
 
-export function signedMoney(x: number | null | undefined): string {
+export function signedMoney(x: number | null | undefined, unit = "$"): string {
   if (x === null || x === undefined) return "-";
-  return x > 0 ? `+${money(x)}` : money(x);
+  return x > 0 ? `+${money(x, unit)}` : money(x, unit);
 }
 
 export function pct(x: number | null | undefined, digits = 0): string {

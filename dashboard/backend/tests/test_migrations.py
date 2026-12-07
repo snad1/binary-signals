@@ -8,7 +8,7 @@ from alembic.config import Config
 from alembic.migration import MigrationContext
 from fastapi.testclient import TestClient
 from sqlalchemy import inspect, text
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import DataError, IntegrityError
 
 from app.db import make_engine, normalize_url
 from app.main import create_app
@@ -25,8 +25,9 @@ TABLES_0007 = TABLES_0006 | {"bot_tokens", "bot_status"}
 TABLES_0008 = TABLES_0007 | {"supervisor_tokens", "worker_tokens"}
 TABLES_0009 = TABLES_0008 | {"recorder_tokens"}
 TABLES_0010 = TABLES_0009 | {"alert_rules", "alert_state", "alerts", "alert_users", "alert_link_codes"}
-TABLES = TABLES_0010 | {"ladder_controls"}
-HEAD = "0011"
+TABLES_0011 = TABLES_0010 | {"ladder_controls"}
+TABLES = TABLES_0011 | {"tournament_settings"}
+HEAD = "0012"
 COLS_0002 = {"users": {"totp_confirmed_at", "totp_last_step", "disabled_at"},
              "auth_sessions": {"token_hash", "stage", "last_2fa_at", "ip", "user_agent"},
              "audit_log": {"ip", "user_agent"}}
@@ -424,7 +425,7 @@ def test_0011_ladder_controls_up_and_down(engine):
         uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('o@b.c', 'h') RETURNING id")).scalar()
     with engine.begin() as con:
         command.upgrade(_cfg(con), "0011")
-        assert _tables(con) == TABLES
+        assert _tables(con) == TABLES_0011
         con.execute(text("INSERT INTO ladder_controls(account_id, version, ladder_id, action, created_by) "
                          "VALUES (:a, 1, 7, 'cancel', :u)"), {"a": aid, "u": uid})
     for bad in ("INSERT INTO ladder_controls(account_id, version, ladder_id, action) VALUES (:a, 2, 7, 'sell')",
@@ -439,5 +440,41 @@ def test_0011_ladder_controls_up_and_down(engine):
     with engine.begin() as con:
         command.downgrade(_cfg(con), "0010")
         assert _tables(con) == TABLES_0010
+        command.upgrade(_cfg(con), "head")
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD
+
+
+def test_0012_tournament_up_and_down(engine):
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0011")
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('a@b.c', 'h') RETURNING id")).scalar()
+        demo = con.execute(text("INSERT INTO po_accounts(user_id, label) VALUES (:u, 'd') RETURNING id"),
+                           {"u": uid}).scalar()
+        con.execute(text("INSERT INTO bot_status(account_id, received_at, connected, demo_verified, state, source, "
+                         "halted) VALUES (:a, now(), true, true, 'running', 'dashboard', false)"), {"a": demo})
+    with pytest.raises((IntegrityError, DataError)), engine.begin() as con:   # 0011: varchar(8) and the old check
+        con.execute(text("INSERT INTO po_accounts(user_id, label, kind) VALUES (:u, 't', 'tournament')"), {"u": uid})
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0012")
+        assert _tables(con) == TABLES
+        assert con.execute(text("SELECT kind, mode, tournament_guard FROM po_accounts JOIN bot_status ON "
+                                "bot_status.account_id = po_accounts.id")).one() == ("demo", None, None)
+        tid = con.execute(text("INSERT INTO po_accounts(user_id, label, kind) VALUES (:u, 't', 'tournament') "
+                               "RETURNING id"), {"u": uid}).scalar()
+        con.execute(text("INSERT INTO tournament_settings(account_id, name, start_balance, max_stake) "
+                         "VALUES (:a, 'Daily Free', 100, 25)"), {"a": tid})
+    for bad in ("INSERT INTO po_accounts(user_id, label, kind) VALUES (:u, 'x', 'contest')",
+                "INSERT INTO tournament_settings(account_id, name, start_balance, max_stake) "
+                "VALUES (:a, 'n', 0, 1)"):
+        with pytest.raises(IntegrityError), engine.begin() as con:
+            con.execute(text(bad), {"u": uid, "a": demo})
+    with pytest.raises(RuntimeError, match="tournament account"), engine.begin() as con:
+        command.downgrade(_cfg(con), "0011")
+    with engine.begin() as con:
+        con.execute(text("DELETE FROM po_accounts WHERE id = :a"), {"a": tid})
+        assert con.execute(text("SELECT count(*) FROM tournament_settings")).scalar() == 0
+        command.downgrade(_cfg(con), "0011")
+        assert _tables(con) == TABLES_0011
+        assert con.execute(text("SELECT kind FROM po_accounts")).one() == ("demo",)
         command.upgrade(_cfg(con), "head")
         assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD

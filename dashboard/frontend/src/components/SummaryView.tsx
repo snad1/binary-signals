@@ -1,5 +1,5 @@
 import type { FirstEntry, Summary } from "@/lib/api";
-import { dateTime, level, money, pct, signedMoney, tone } from "@/lib/format";
+import { dateTime, level, money as fmtMoney, pct, signedMoney as fmtSigned, tone } from "@/lib/format";
 
 import { Panel, StatCard, Tag } from "./ui";
 
@@ -20,7 +20,19 @@ const num = `${td} text-right tabular-nums`;
 
 /** The numbers of /api/summary as cards and tables, with the 07:00 report's wording. `dayZone` names the zone the
  *  per-day rows were cut in (the Overview's summary is always UTC; Analytics can use the browser zone). */
-export function SummaryView({ data, tz, dayZone = "UTC" }: { data: Summary; tz: string; dayZone?: string }) {
+export function SummaryView({
+  data,
+  tz,
+  dayZone = "UTC",
+  unit = "$",
+}: {
+  data: Summary;
+  tz: string;
+  dayZone?: string;
+  unit?: string;
+}) {
+  const money = (x: number | null | undefined) => fmtMoney(x, unit);
+  const signedMoney = (x: number | null | undefined) => fmtSigned(x, unit);
   const { balance, ladders, first_entry: fe } = data;
   const verdict = fe.verdict ? VERDICT[fe.verdict] : null;
   return (

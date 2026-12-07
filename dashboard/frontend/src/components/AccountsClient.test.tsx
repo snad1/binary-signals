@@ -14,7 +14,7 @@ const DEMO_URLS = [
 const FRAME = '42["auth",{"session":"secret-sess-123","isDemo":1}]';
 
 const meta = (guard = false): PoAccountsMeta => ({
-  default_endpoints: { demo: DEMO_URLS, real: [] },
+  default_endpoints: { demo: DEMO_URLS, real: [], tournament: [] },
   allowed_domains: ["po.market", "pocketoption.com"],
   bot_session_guard: guard,
   test_timeout_s: 30,
@@ -252,5 +252,81 @@ describe("AccountsClient", () => {
     fireEvent.click(screen.getByText("Add account"));
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0].body).toMatchObject({ label: "For owner", user_id: 1 });
+  });
+
+  it("only the owner can pick TOURNAMENT", async () => {
+    setup();
+    await screen.findByRole("radio", { name: "REAL" });
+    expect(screen.queryByRole("radio", { name: "TOURNAMENT" })).toBeNull();
+  });
+
+  it("owner adds a tournament account: no session field, typed name, then 2FA, then retries", async () => {
+    let calls = 0;
+    const { writes } = setup({
+      role: "owner",
+      handler: (method, url) => {
+        if (method === "POST" && url === "/api/po-accounts") {
+          calls += 1;
+          if (calls === 1) return json(403, { detail: "Confirm", code: "step_up_required" });
+          return json(201, account({ id: 9, label: "T100", kind: "tournament", has_session: false, endpoints: [] }));
+        }
+        if (url === "/api/auth/step-up") return json(200, { last_2fa_at: "2026-12-02T10:00:00Z" });
+        return undefined;
+      },
+    });
+    fireEvent.click(await screen.findByRole("radio", { name: "TOURNAMENT" }));
+    expect(screen.queryByLabelText("Session frame")).toBeNull();
+    expect(screen.queryByLabelText("For user")).toBeNull();
+    expect(screen.getByText(/run as a DRY RUN/)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText("Name"), { target: { value: "T100" } });
+    fireEvent.change(screen.getByLabelText("Tournament"), { target: { value: "Daily Free" } });
+    fireEvent.change(screen.getByLabelText("Max stake per order (T, at most 25)"), { target: { value: "5" } });
+    fireEvent.click(screen.getByText("Add account"));
+    const dialog = screen.getByRole("dialog");
+    expect(writes()).toEqual([]);
+    fireEvent.change(within(dialog).getByLabelText('Type "T100" to confirm'), { target: { value: "T100" } });
+    fireEvent.click(within(dialog).getByText("Add"));
+    fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByText("Confirm"));
+    await waitFor(() => expect(calls).toBe(2));
+    const body = {
+      label: "T100",
+      kind: "tournament",
+      confirm: "T100",
+      tournament: { name: "Daily Free", ref: null, start_balance: 100, max_stake: 5 },
+    };
+    expect(writes()[0]).toEqual({ method: "POST", url: "/api/po-accounts", body });
+    expect(writes()[2]).toEqual({ method: "POST", url: "/api/po-accounts", body });
+    expect(JSON.stringify(writes())).not.toContain("session_frame");
+  });
+
+  it("a tournament account shows its tournament in T, has no session buttons, and switching on asks for the name", async () => {
+    setup({
+      role: "owner",
+      accounts: [
+        account({
+          id: 9,
+          user_id: 1,
+          user_email: "owner@x.io",
+          label: "T100",
+          kind: "tournament",
+          has_session: false,
+          session_fingerprint: null,
+          endpoints: [],
+          tournament: { name: "Daily Free", ref: "777", start_balance: 100, max_stake: 1 },
+        }),
+      ],
+    });
+    const card = await screen.findByRole("listitem", { name: "T100" });
+    expect(within(card).getByText("TOURNAMENT")).toBeTruthy();
+    expect(within(card).getByText("DRY RUN")).toBeTruthy();
+    expect(within(card).getByText("T100.00")).toBeTruthy();
+    expect(within(card).getByText("T1.00")).toBeTruthy();
+    expect(within(card).queryByText("Replace session")).toBeNull();
+    expect(within(card).queryByText("Test connection")).toBeNull();
+    fireEvent.click(within(card).getByRole("switch", { name: "T100 off" }));
+    const dialog = screen.getByRole("dialog");
+    expect(within(dialog).getByText("Switch on a tournament account?")).toBeTruthy();
+    expect((within(dialog).getByText("Switch on") as HTMLButtonElement).disabled).toBe(true);
   });
 });

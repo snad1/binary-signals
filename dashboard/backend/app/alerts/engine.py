@@ -136,7 +136,7 @@ class Evaluator:
     # ---- facts ----
 
     def facts(self, db: Session, a: PoAccount, now_ts: float) -> Facts:
-        f = Facts(account_id=a.id, label=a.label)
+        f = Facts(account_id=a.id, label=a.label, kind=a.kind)
         path = account_db_path(self.settings, a.id)
         if path is not None:
             f.halt_file = st.halted(path)
@@ -162,7 +162,8 @@ class Evaluator:
                 balance=row.balance, halted=row.halted, halt_reason=row.halt_reason,
                 applied_version=row.applied_version,
                 mismatch_since=row.mismatch_since.timestamp() if row.mismatch_since else None,
-                daily_stop=row.daily_stop, daily_pnl=row.daily_pnl)
+                daily_stop=row.daily_stop, daily_pnl=row.daily_pnl, mode=row.mode,
+                tournament_guard=row.tournament_guard)
             f.latest_version = build_config(db, a)["version"]
         return f
 

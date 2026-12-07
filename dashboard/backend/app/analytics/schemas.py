@@ -100,6 +100,9 @@ class Analytics(BaseModel):
     features: list[FeatureTable]
     first_entries: int
     min_n: int
+    # the single account's kind, and its money unit: "T" (tournament units) or "$"
+    kind: str | None = None
+    unit: str = "$"
 
 
 class LevelCount(BaseModel):

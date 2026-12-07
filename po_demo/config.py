@@ -111,6 +111,12 @@ class Settings:
     daily_loss_stop: float | None = None
     daily_profit_target: float | None = None
     data_root: str = ""
+    # Tournament mode (free Pocket Option tournaments, docs/tournament-mode.md). Global kill switch, off by default:
+    # while false the supervisor starts no tournament worker of any kind. The stake ceiling can only lower the
+    # code's hard maximum. The dry run replays the ladders of a DEMO account (0 = the legacy account).
+    tournament_enabled: bool = False
+    tournament_stake_ceiling: float = 25.0
+    tournament_shadow_account_id: int = 0
 
     @property
     def data_dir(self):
@@ -175,6 +181,13 @@ class Settings:
             self.legacy_account_id = int(cfg["legacy_account_id"])
         if cfg.get("session_source"):
             self.session_source = str(cfg["session_source"]).strip().lower()
+        if "tournament_enabled" in cfg:
+            # only a JSON true switches it on; "false", 1 or anything else leaves tournament mode off
+            self.tournament_enabled = cfg["tournament_enabled"] is True
+        if cfg.get("tournament_stake_ceiling") is not None:
+            self.tournament_stake_ceiling = float(cfg["tournament_stake_ceiling"])
+        if cfg.get("tournament_shadow_account_id") is not None:
+            self.tournament_shadow_account_id = int(cfg["tournament_shadow_account_id"])
         return self
 
     def with_dashboard(self, channels, money, daily=(None, None)):

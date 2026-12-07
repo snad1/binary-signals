@@ -11,30 +11,44 @@ from fastapi import APIRouter, Request
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from po_demo import money_rules
+
 from .. import clock
 from ..auth.core import AuthError, Client, audit
 from ..auth.deps import DB, Auth, ClientInfo, StepUpAuth, UserAuth, check_recent_2fa, owned
 from ..auth.schemas import OkOut
 from ..botapi.inuse import session_in_use
-from ..models import PoAccount, User
+from ..models import PoAccount, TournamentSettings, User
+from ..money import store as money_store
 from . import frames
+from . import tournament as tour
 from .check import run_check
-from .schemas import AccountCreateIn, AccountOut, AccountPatchIn, AccountsMetaOut, EnableIn, LastTest, SessionIn
+from .schemas import (
+    AccountCreateIn,
+    AccountOut,
+    AccountPatchIn,
+    AccountsMetaOut,
+    EnableIn,
+    LastTest,
+    SessionIn,
+    TournamentIn,
+)
 
 router = APIRouter(prefix="/api/po-accounts", tags=["po-accounts"])
 
 
-def _out(a: PoAccount, email: str) -> AccountOut:
+def _out(a: PoAccount, email: str, db: Session | None = None) -> AccountOut:
     last = None
     if a.last_test_at is not None:
         last = LastTest(at=a.last_test_at, ok=a.last_test_ok, balance=a.last_test_balance,
                         is_demo=a.last_test_is_demo, error=a.last_test_error)
+    t = tour.out(db.get(TournamentSettings, a.id)) if db is not None and a.kind == tour.KIND else None
     return AccountOut(id=a.id, user_id=a.user_id, user_email=email, label=a.label, kind=a.kind, enabled=a.enabled,
                       has_session=a.session_enc is not None,
                       session_fingerprint=a.session_fingerprint[:frames.FINGERPRINT_SHOWN]
                       if a.session_fingerprint else None,
                       session_updated_at=a.session_updated_at, endpoints=list(a.endpoints.get("urls", [])),
-                      created_at=a.created_at, last_test=last)
+                      created_at=a.created_at, last_test=last, tournament=t)
 
 
 def _load(db: Session, account_id: int, user: User, lock: bool = False) -> tuple[PoAccount, str]:
@@ -77,20 +91,53 @@ def meta(request: Request, auth: UserAuth) -> AccountsMetaOut:
     s = request.app.state.settings
     return AccountsMetaOut(default_endpoints={k: list(v) for k, v in frames.DEFAULT_ENDPOINTS.items()},
                            allowed_domains=list(s.po_domains), bot_session_guard=bool(s.po_demo_ssid_path),
-                           test_timeout_s=s.po_test_timeout_s, test_min_interval_s=s.po_test_min_interval_s)
+                           test_timeout_s=s.po_test_timeout_s, test_min_interval_s=s.po_test_min_interval_s,
+                           tournament_stake_hard_max=money_rules.TOURNAMENT_STAKE_HARD_MAX,
+                           tournament_defaults={"start_balance": money_rules.TOURNAMENT_START_BALANCE,
+                                                "max_stake": money_rules.TOURNAMENT_DEFAULT_MAX_STAKE})
 
 
 @router.get("", response_model=list[AccountOut])
 def list_accounts(auth: UserAuth, db: DB) -> list[AccountOut]:
     q = owned(select(PoAccount, User.email).join(User, User.id == PoAccount.user_id), PoAccount, auth.user)
-    return [_out(a, email) for a, email in db.execute(q.order_by(User.email, PoAccount.id))]
+    return [_out(a, email, db) for a, email in db.execute(q.order_by(User.email, PoAccount.id))]
+
+
+def _create_tournament(body: AccountCreateIn, auth: Auth, db: Session, client: Client) -> AccountOut:
+    """Owner only, for the owner's own use; step-up (the route's) plus the name typed again; no session."""
+    if auth.user.role != "owner":
+        raise AuthError(403, "forbidden", "Only the owner can add a tournament account.")
+    if body.user_id is not None and body.user_id != auth.user.id:
+        raise AuthError(403, "forbidden", "A tournament account is the owner's own; it cannot be added for others.")
+    if (body.confirm or "").strip() != body.label:
+        raise AuthError(400, "confirmation_mismatch", "Type the account name exactly to add a tournament account.")
+    if body.session_frame or body.endpoints:
+        raise AuthError(400, "not_supported", "A tournament account takes no session or socket URL: it runs as a dry "
+                                              "run that never connects to Pocket Option.")
+    if body.tournament is None:
+        raise AuthError(400, "invalid_tournament", "Give the tournament's name, start balance and max stake.")
+    tour.check(body.tournament)
+    a = PoAccount(user_id=auth.user.id, label=body.label, kind=tour.KIND, enabled=False, endpoints={"urls": []},
+                  created_at=clock.now())
+    db.add(a)
+    db.flush()
+    tour.create(db, a, body.tournament, auth.user.id)
+    _audit(db, "po_account_created", client, auth, a, label=a.label, tournament=body.tournament.name,
+           start_balance=body.tournament.start_balance, max_stake=body.tournament.max_stake)
+    db.commit()
+    return _out(a, auth.user.email, db)
 
 
 @router.post("", response_model=AccountOut, status_code=201)
 def create_account(body: AccountCreateIn, request: Request, auth: StepUpAuth, db: DB,
                    client: ClientInfo) -> AccountOut:
     """Adds an account with its session (step-up). Accounts start disabled; REAL ones can only be switched on
-    with a second step-up and the label typed again."""
+    with a second step-up and the label typed again. A TOURNAMENT account (owner only) is added with the label
+    typed again and its tournament, and holds no session."""
+    if body.kind == tour.KIND:
+        return _create_tournament(body, auth, db, client)
+    if body.session_frame is None:
+        raise AuthError(400, "invalid_frame", "Paste the session frame.")
     owner = auth.user
     if body.user_id is not None and body.user_id != auth.user.id:
         if auth.user.role != "owner":
@@ -107,7 +154,7 @@ def create_account(body: AccountCreateIn, request: Request, auth: StepUpAuth, db
     db.flush()
     _audit(db, "po_account_created", client, auth, a, label=a.label)
     db.commit()
-    return _out(a, owner.email)
+    return _out(a, owner.email, db)
 
 
 @router.patch("/{account_id}", response_model=AccountOut)
@@ -117,6 +164,8 @@ def update_account(account_id: int, body: AccountPatchIn, request: Request, auth
     a, email = _load(db, account_id, auth.user, lock=True)
     changed = []
     if body.endpoints is not None:
+        if a.kind == tour.KIND:
+            raise AuthError(400, "not_supported", "A tournament account has no socket URLs.")
         check_recent_2fa(auth)
         urls = _endpoints(request, body.endpoints)
         if urls != a.endpoints.get("urls", []):
@@ -128,35 +177,43 @@ def update_account(account_id: int, body: AccountPatchIn, request: Request, auth
     if changed:
         _audit(db, "po_account_updated", client, auth, a, fields=changed)
         db.commit()
-    return _out(a, email)
+    return _out(a, email, db)
 
 
 @router.put("/{account_id}/session", response_model=AccountOut)
 def replace_session(account_id: int, body: SessionIn, request: Request, auth: StepUpAuth, db: DB,
                     client: ClientInfo) -> AccountOut:
-    """New session frame for an existing account (step-up). The old one is overwritten; the last test is cleared."""
+    """New session frame for an existing account (step-up). The old one is overwritten; the last test is cleared.
+    A tournament account never takes one."""
     a, email = _load(db, account_id, auth.user, lock=True)
+    if a.kind == tour.KIND:
+        raise AuthError(400, "not_supported", "A tournament account takes no session: it runs as a dry run.")
     _store_session(request, a, _frame(body.session_frame, a.kind))
     _audit(db, "po_account_session_replaced", client, auth, a)
     db.commit()
-    return _out(a, email)
+    return _out(a, email, db)
 
 
 @router.post("/{account_id}/enable", response_model=AccountOut)
 def enable_account(account_id: int, body: EnableIn, auth: UserAuth, db: DB, client: ClientInfo) -> AccountOut:
-    """DEMO: plain switch. REAL: step-up AND the label typed again in `confirm`. Nothing reaches the bot yet."""
+    """DEMO: plain switch. REAL and TOURNAMENT: step-up AND the label typed again in `confirm`. A tournament account
+    needs no session (its worker runs a dry run), but only the owner may switch it on."""
     a, email = _load(db, account_id, auth.user, lock=True)
-    if a.session_enc is None:
+    if a.kind == tour.KIND:
+        if auth.user.role != "owner":
+            raise AuthError(403, "forbidden", "Only the owner can switch on a tournament account.")
+    elif a.session_enc is None:
         raise AuthError(409, "no_session", "Add a session to this account first.")
-    if a.kind == "real":
+    if a.kind in ("real", tour.KIND):
         check_recent_2fa(auth)
         if (body.confirm or "").strip() != a.label:
-            raise AuthError(400, "confirmation_mismatch", "Type the account name exactly to switch on a REAL account.")
+            what = "a REAL" if a.kind == "real" else "a tournament"
+            raise AuthError(400, "confirmation_mismatch", f"Type the account name exactly to switch on {what} account.")
     if not a.enabled:
         a.enabled = True
         _audit(db, "po_account_enabled", client, auth, a)
         db.commit()
-    return _out(a, email)
+    return _out(a, email, db)
 
 
 @router.post("/{account_id}/disable", response_model=AccountOut)
@@ -167,7 +224,36 @@ def disable_account(account_id: int, auth: UserAuth, db: DB, client: ClientInfo)
         a.enabled = False
         _audit(db, "po_account_disabled", client, auth, a)
         db.commit()
-    return _out(a, email)
+    return _out(a, email, db)
+
+
+@router.put("/{account_id}/tournament", response_model=AccountOut)
+def save_tournament(account_id: int, body: TournamentIn, auth: StepUpAuth, db: DB, client: ClientInfo) -> AccountOut:
+    """Change a tournament account's tournament (owner, step-up). The account's money set must still fit: a smaller
+    start balance or max stake than its cost cap or base stake is refused until the Money page is changed first."""
+    a, email = _load(db, account_id, auth.user, lock=True)
+    if a.kind != tour.KIND:
+        raise AuthError(404, "not_found", "This is not a tournament account.")
+    if auth.user.role != "owner":
+        raise AuthError(403, "forbidden", "Only the owner can change a tournament account.")
+    tour.check(body)
+    values = money_store.current_values(money_store.latest(db, a.id))
+    errors = money_rules.validate_tournament(values, body.start_balance, body.max_stake)
+    if errors:
+        raise AuthError(409, "money_does_not_fit", "The money settings do not fit these limits: " +
+                        " ".join(errors.values()) + " Change the Money page first.")
+    row = db.get(TournamentSettings, a.id, with_for_update=True)
+    before = tour.out(row)
+    if row is None:
+        row = TournamentSettings(account_id=a.id)
+        db.add(row)
+    row.name, row.ref, row.start_balance = body.name, body.ref, float(body.start_balance)
+    row.max_stake, row.updated_at, row.updated_by = round(float(body.max_stake), 2), clock.now(), auth.user.id
+    _audit(db, "tournament_settings_saved", client, auth, a,
+           before=before.model_dump(mode="json", exclude={"updated_at"}) if before else None,
+           after={"name": row.name, "ref": row.ref, "start_balance": row.start_balance, "max_stake": row.max_stake})
+    db.commit()
+    return _out(a, email, db)
 
 
 @router.delete("/{account_id}", response_model=OkOut)

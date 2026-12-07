@@ -128,12 +128,12 @@ class LoginFailure(Base):
 
 class PoAccount(Base):
     __tablename__ = "po_accounts"
-    __table_args__ = (CheckConstraint("kind IN ('demo', 'real')", name="kind"),)
+    __table_args__ = (CheckConstraint("kind IN ('demo', 'real', 'tournament')", name="kind"),)
 
     id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
     user_id: Mapped[int] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     label: Mapped[str] = mapped_column(String(120), nullable=False)
-    kind: Mapped[str] = mapped_column(String(8), nullable=False, server_default="demo")
+    kind: Mapped[str] = mapped_column(String(16), nullable=False, server_default="demo")
     enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     session_enc: Mapped[bytes | None] = mapped_column(LargeBinary)
     # SHA-256 hex of the frame's `session` value: tells sessions apart without storing anything reversible
@@ -147,6 +147,26 @@ class PoAccount(Base):
     last_test_balance: Mapped[float | None] = mapped_column(Double)
     last_test_is_demo: Mapped[bool | None] = mapped_column(Boolean)
     last_test_error: Mapped[str | None] = mapped_column(String(300))
+
+
+class TournamentSettings(Base):
+    """A tournament account's tournament (migration 0012): its name, the tournament's own id when known, the start
+    balance in T units and the max stake per order (at most po_demo.money_rules.TOURNAMENT_STAKE_HARD_MAX). One row
+    per tournament account, created with it; changing it needs step-up 2FA."""
+
+    __tablename__ = "tournament_settings"
+    __table_args__ = (
+        CheckConstraint("start_balance > 0", name="start_balance"),
+        CheckConstraint("max_stake > 0", name="max_stake"),
+    )
+
+    account_id: Mapped[int] = mapped_column(ForeignKey("po_accounts.id", ondelete="CASCADE"), primary_key=True)
+    name: Mapped[str] = mapped_column(String(120), nullable=False)
+    ref: Mapped[str | None] = mapped_column(String(64))
+    start_balance: Mapped[float] = mapped_column(Double, nullable=False)
+    max_stake: Mapped[float] = mapped_column(Double, nullable=False)
+    updated_at: Mapped[datetime] = _now()
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
 class Channel(Base):
@@ -334,6 +354,9 @@ class BotStatus(Base):
     # Epic 8 phase B: today's (UTC) realised P&L and which daily limit stopped new ladders, if any
     daily_pnl: Mapped[float | None] = mapped_column(Double)
     daily_stop: Mapped[str | None] = mapped_column(String(16))
+    # tournament workers (migration 0012): "dry" or "live", and the tournament guard's reason when it tripped
+    mode: Mapped[str | None] = mapped_column(String(8))
+    tournament_guard: Mapped[str | None] = mapped_column(String(300))
 
 
 class SupervisorToken(Base):

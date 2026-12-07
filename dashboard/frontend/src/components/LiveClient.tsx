@@ -271,7 +271,7 @@ function StatusCards({ data, account, now }: { data: Live; account: AccountContr
       />
       <StatCard
         label="Balance"
-        value={money(s.balance?.value)}
+        value={money(s.balance?.value, account?.unit ?? "$")}
         hint={
           <>
             {s.balance ? `before the order at ${clockTime(s.balance.at)}` : "no orders yet"}
@@ -285,7 +285,7 @@ function StatusCards({ data, account, now }: { data: Live; account: AccountContr
         }
       />
       <StatCard label="Ladders now" value={`${s.running} running`} hint={`${s.scheduled} scheduled`} />
-      <StatCard label="Today (UTC)" value={signedMoney(s.today.pnl)} tone={tone(s.today.pnl)} hint={`${s.today.ladders} ladders, ${s.today.date}`} />
+      <StatCard label="Today (UTC)" value={signedMoney(s.today.pnl, account?.unit ?? "$")} tone={tone(s.today.pnl)} hint={`${s.today.ladders} ladders, ${s.today.date}`} />
     </div>
   );
 }
@@ -330,7 +330,8 @@ export function BotRows({ accounts, picked, onPick, nowMs, showUser }: { account
                 <tr key={a.account_id} className="border-t border-border-subtle" data-testid={`bot-row-${a.account_id}`}>
                   <td className={td}>
                     <div className="font-semibold">
-                      {a.label} <Tag tone={a.kind === "real" ? "danger" : "primary"}>{a.kind.toUpperCase()}</Tag>
+                      {a.label} <Tag tone={a.kind === "real" ? "danger" : a.kind === "tournament" ? "warning" : "primary"}>{a.kind.toUpperCase()}</Tag>
+                      {b?.mode ? <> <Tag tone="neutral">{b.mode === "dry" ? "DRY RUN" : "LIVE"}</Tag></> : null}
                     </div>
                     {showUser ? <div className="text-p2 text-muted">{a.user_email}</div> : null}
                   </td>
@@ -346,11 +347,18 @@ export function BotRows({ accounts, picked, onPick, nowMs, showUser }: { account
                         <Tag tone="neutral">no report yet</Tag>
                       )}
                       {b?.daily_stop ? <Tag tone="warning">{DAILY_LABEL[b.daily_stop]}</Tag> : null}
+                      {b?.tournament_guard ? <Tag tone="danger">tournament guard tripped</Tag> : null}
                     </span>
                   </td>
-                  <td className={td}>{b ? `${b.connected ? "connected" : "not connected"}, ${b.demo_verified ? "demo verified" : "demo not verified"}` : "-"}</td>
+                  <td className={td}>
+                    {b
+                      ? b.mode === "dry"
+                        ? "dry run, no Pocket Option connection"
+                        : `${b.connected ? "connected" : "not connected"}, ${b.demo_verified ? "demo verified" : "demo not verified"}`
+                      : "-"}
+                  </td>
                   <td className={num}>{b ? ago(b.received_at, nowMs) : "-"}</td>
-                  <td className={`${num} ${b?.daily_pnl ? (b.daily_pnl > 0 ? "text-success" : "text-danger") : ""}`}>{b ? signedMoney(b.daily_pnl ?? null) : "-"}</td>
+                  <td className={`${num} ${b?.daily_pnl ? (b.daily_pnl > 0 ? "text-success" : "text-danger") : ""}`}>{b ? signedMoney(b.daily_pnl ?? null, a.unit ?? "$") : "-"}</td>
                   <td className={num}>{b ? `${b.running ?? "-"} / ${b.scheduled ?? "-"}` : "-"}</td>
                   <td className={td}>
                     <Button variant="secondary" aria-pressed={picked === a.account_id} disabled={picked === a.account_id} onClick={() => onPick(a.account_id)}>
@@ -381,7 +389,12 @@ export function BotLinkPanel({ bot, nowMs }: { bot: BotLink | null; nowMs: numbe
       <div className="flex flex-col gap-3" data-testid="bot-link">
         <div className="flex flex-wrap items-center gap-2">
           <Tag tone={bot.connected ? "success" : "danger"}>{bot.connected ? "connected" : "not connected"}</Tag>
-          <Tag tone={bot.demo_verified ? "success" : "warning"}>{bot.demo_verified ? "demo verified" : "demo not verified"}</Tag>
+          {bot.mode ? (
+            <Tag tone="neutral">{bot.mode === "dry" ? "tournament DRY RUN: never sends an order" : "tournament LIVE"}</Tag>
+          ) : (
+            <Tag tone={bot.demo_verified ? "success" : "warning"}>{bot.demo_verified ? "demo verified" : "demo not verified"}</Tag>
+          )}
+          {bot.tournament_guard ? <Tag tone="danger">{`tournament guard: ${bot.tournament_guard}`}</Tag> : null}
           <Tag tone={bot.state === "running" ? "success" : bot.state === "halted" ? "danger" : "warning"}>{bot.state}</Tag>
           <Tag tone={bot.source === "dashboard" ? "primary" : "warning"}>{SOURCE_LABEL[bot.source]}</Tag>
         </div>
@@ -392,7 +405,7 @@ export function BotLinkPanel({ bot, nowMs }: { bot: BotLink | null; nowMs: numbe
           </div>
           <div>
             <dt className="inline text-muted">Balance: </dt>
-            <dd className="inline">{money(bot.balance)}</dd>
+            <dd className="inline">{money(bot.balance, bot.mode ? "T" : "$")}</dd>
           </div>
           <div>
             <dt className="inline text-muted">Settings applied: </dt>
@@ -465,7 +478,7 @@ function Controls({ picked, halted }: { picked: AccountControl; halted: boolean 
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: "success" | "danger"; text: string } | null>(null);
   const st = picked.state;
-  const isReal = picked.kind === "real";
+  const isReal = picked.kind !== "demo";
 
   async function send(action: ControlAction) {
     setConfirm(null);
@@ -677,7 +690,7 @@ export function LiveClient() {
                   </thead>
                   <tbody>
                     {data.running.map((x) => (
-                      <LadderRow key={x.id} x={x} now={serverNow} accountId={pickedKey} isReal={picked?.kind === "real"} />
+                      <LadderRow key={x.id} x={x} now={serverNow} accountId={pickedKey} isReal={picked?.kind !== undefined && picked.kind !== "demo"} />
                     ))}
                   </tbody>
                 </table>

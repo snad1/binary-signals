@@ -150,6 +150,69 @@ class FakePOServer:
              "amount": amount, "profit": profit, "isDemo": self.deal_is_demo}]})
 
 
+TOURNAMENT_REF = "777"
+REAL_AUTH = '42["auth",{"session":"fake-real-session-for-tests","isDemo":0,"uid":1,"platform":2}]'
+FAKE_TOURNAMENT_URL = "wss://tournament.fake.test/socket.io/?EIO=4&transport=websocket"
+
+
+class FakeTournamentServer(FakePOServer):
+    """A HYPOTHETICAL tournament protocol for the tests only (the real one is unknown, docs/tournament-mode.md):
+    after auth the server sends the real balance (isDemo 0) and then the tournament balance (isDemo 0 plus
+    tournamentId). An order carrying the tournamentId opens on the tournament and every reply carries it.
+
+    Hostile switches: `last_balance="real"` (the real balance comes last, so the context is not the tournament),
+    `confirm_on_real` (successopenOrder comes back on the real balance), `close_on_real` (the closed deal does)."""
+
+    def __init__(self, tournament_balance=100.0, real_balance=50.0, last_balance="tournament", confirm_on_real=False,
+                 close_on_real=False, **kw):
+        super().__init__(balance=tournament_balance, balance_is_demo=0, deal_is_demo=0, **kw)
+        self.real_balance = real_balance
+        self.last_balance = last_balance
+        self.confirm_on_real = confirm_on_real
+        self.close_on_real = close_on_real
+
+    def balances(self, ws):
+        real = {"balance": self.real_balance, "isDemo": 0}
+        tour = {"balance": self.balance, "isDemo": 0, "tournamentId": TOURNAMENT_REF}
+        for b in ((tour, real) if self.last_balance == "real" else (real, tour)):
+            ws.push_event("successupdateBalance", b)
+
+    async def on_client(self, ws, m):
+        if m.startswith('42["auth"'):
+            ws.push_event("updateAssets", self.assets)
+            ws.push_event("successauth", {"id": "fake"})
+            ws.push_event("updateOpenedDeals", self.opened_deals)
+            self.balances(ws)
+        elif m.startswith('42["openOrder"'):
+            d = json.loads(m[2:])[1]
+            self.orders.append(d)
+            self.n += 1
+            did = f"T{self.n}"
+            on_tour = d.get("tournamentId") == TOURNAMENT_REF and not self.confirm_on_real
+            reply = {"id": did, "requestId": d["requestId"], "asset": d["asset"], "amount": d["amount"],
+                     "command": 0 if d["action"] == "call" else 1, "isDemo": 0, "percentProfit": self.payout}
+            if on_tour:
+                reply["tournamentId"] = TOURNAMENT_REF
+            ws.push_event("successopenOrder", reply)
+            if self.auto_close and on_tour:
+                clock = getattr(self, "clock", None)
+                if clock is not None:
+                    clock.t += float(d.get("time", 300)) + 1.0
+                self.close_deal(ws, did, d["action"], d["amount"], self.results.pop(0) if self.results else "loss")
+        else:
+            await super().on_client(ws, m)
+
+    def close_deal(self, ws, did, action, amount, result):
+        op = 1.1
+        cp = op if result == "tie" else (op + 0.001 if (result == "win") == (action == "call") else op - 0.001)
+        profit = round(amount * self.payout / 100, 2) if result == "win" else (0.0 if result == "tie" else -amount)
+        deal = {"id": did, "openPrice": op, "closePrice": cp, "command": 0 if action == "call" else 1,
+                "amount": amount, "profit": profit, "isDemo": 0}
+        if not self.close_on_real:
+            deal["tournamentId"] = TOURNAMENT_REF
+        ws.push_event("successcloseOrder", {"profit": profit, "deals": [deal]})
+
+
 class FakeSource:
     """Stands in for SignalSource (the real one is tested against a temp recorder DB)."""
 

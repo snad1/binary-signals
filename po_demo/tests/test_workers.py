@@ -16,7 +16,7 @@ import pytest
 from conftest import FAKE_AUTH, T0, FakeClock, FakePOServer, make_bot, make_signal, run
 from po_demo import bot as botmod
 from po_demo import dashboard as dash
-from po_demo import guard, supervisor
+from po_demo import guard, money_rules, supervisor
 from po_demo.config import Settings
 from po_demo.store import ForeignDatabase, Store
 from test_dashboard_mode import payload
@@ -88,10 +88,14 @@ class MultiDash:
                     if what == "config":
                         v = "%016x" % (abs(hash((aid, a["enabled"], json.dumps(a["values"], sort_keys=True))))
                                        % 16 ** 16)
-                        return self._send(200, payload(version=v, account_id=aid, kind=a["kind"],
-                                                       enabled=a["enabled"], channels={MAGIC: "Magic Trader"},
-                                                       values=a["values"], new_ladders=a.get("new_ladders",
-                                                                                             "allowed")))
+                        body = payload(version=v, account_id=aid, kind=a["kind"], enabled=a["enabled"],
+                                       channels={MAGIC: "Magic Trader"}, values=a["values"],
+                                       new_ladders=a.get("new_ladders", "allowed"))
+                        if a["kind"] == "tournament":
+                            body["money"]["values"] = {**money_rules.TOURNAMENT_DEFAULTS, **a["values"]}
+                            body["tournament"] = a.get("tournament") or {
+                                "name": "Daily Free", "ref": None, "start_balance": 100.0, "max_stake": 25.0}
+                        return self._send(200, body)
                     if what == "session":
                         outer.session_fetches.append(aid)
                         if a["kind"] != "demo" or not a["enabled"]:
@@ -103,7 +107,7 @@ class MultiDash:
                 n = int(self.headers.get("Content-Length") or 0)
                 body = json.loads(self.rfile.read(n) or b"{}")
                 with outer.lock:
-                    m = re.match(r"^/internal/bot/supervisor/accounts/(\d+)/worker-token$", self.path)
+                    m = re.match(r"^/internal/bot/supervisor/accounts/(\d+)/(worker|tournament)-token$", self.path)
                     if m:
                         if self._token() != SUP_TOKEN:
                             return self._send(401)
@@ -112,7 +116,8 @@ class MultiDash:
                         a = outer.accounts.get(aid)
                         if a is None:
                             return self._send(404)
-                        if a["kind"] != "demo" or not a["enabled"]:
+                        want = "demo" if m.group(2) == "worker" else "tournament"
+                        if a["kind"] != want or not a["enabled"]:
                             return self._send(403)
                         outer.worker_tokens = {t: i for t, i in outer.worker_tokens.items() if i != aid}
                         tok = f"bsw_worker-{aid}-{len(outer.token_requests)}"

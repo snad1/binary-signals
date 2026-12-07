@@ -141,6 +141,14 @@ every row has `account_id` 1), `secrets/supervisor_token` created (`supervisor-t
 and restarted in a gap. Back: `"bot_mode": "single"` (or remove the key) and restart in a gap. Other accounts' ladders
 stop with the supervisor; their data stays in `data/accounts/<id>/`.
 
+### po-demo: tournament dry run (docs/tournament-mode.md)
+On: supervisor mode, dashboard at migration `0012`, a tournament account switched on in the dashboard (owner, 2FA,
+typed name), then `"tournament_enabled": true` (optionally `"tournament_shadow_account_id": N`, a demo account) in
+`config.json` and a restart in a gap. The worker holds no session and opens no Pocket Option socket. Off:
+`"tournament_enabled": false` (or remove the key) and restart in a gap; its data stays in `data/accounts/<id>/`.
+A tripped tournament guard writes `data/accounts/<id>/HALT`: check the REAL balance and trade history before
+removing it by hand.
+
 ## 7. Rollback per epic
 
 | Epic | What it changed on the server | Rollback |
@@ -155,6 +163,7 @@ stop with the supervisor; their data stays in `data/accounts/<id>/`.
 | 8A Bot reads dashboard | po-demo `settings_source` | `"settings_source": "file"`, restart in a gap; revoke with `bot-token --account-id N --revoke` |
 | 8B Workers | po-demo `bot_mode`, `account_id` column | `"bot_mode": "single"`, restart in a gap; the column stays (harmless); restore the pre-change `.backup` only if Snad asks |
 | 9 Switch-over | recorder `channels_source`, `recorder_tokens` (0009), po-demo deploy helper (repo only) | `channels_source: file`, restart the recorder; `recorder-token --revoke`; dashboard: redeploy the previous commit, `alembic downgrade 0008` only after the recorder is back on file |
+| Tournament dry run | `tournament_settings`, `po_accounts.kind` 16 chars, `bot_status.mode`/`tournament_guard` (0012); po-demo `tournament_enabled` | `"tournament_enabled": false`, restart in a gap; delete tournament accounts in the dashboard, then `alembic downgrade 0011` (refuses while one exists) |
 
 Code rollback for a bot: restore `/root/backups/<change>/` (the deploy helper prints the exact rsync), restart in a
 gap. Dashboard code rollback: redeploy the previous commit in Coolify; the database keeps the newer migration unless

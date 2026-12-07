@@ -106,6 +106,7 @@ class Target:
     account_id: int
     path: str | None
     label: str | None = None
+    kind: str = "demo"
 
 
 def resolve(request: Request, auth: Auth, account_id: int | None) -> Target:
@@ -119,7 +120,7 @@ def resolve(request: Request, auth: Auth, account_id: int | None) -> Target:
         get_db(None)
     with maker() as db:
         a = _pick(db, auth, account_id)
-        return Target(a.id, account_db_path(settings, a.id), a.label)
+        return Target(a.id, account_db_path(settings, a.id), a.label, a.kind)
 
 
 def _pick(db: Session, auth: Auth, account_id: int | None) -> PoAccount:
