@@ -15,6 +15,7 @@ services:
     restart: unless-stopped
 
   backend:
+    init: true
     build:
       context: ..
       dockerfile: dashboard/backend/Dockerfile
@@ -51,6 +52,7 @@ services:
   # DASHBOARD_SECRET_KEY to decrypt a PO session, only for the token's own switched-on DEMO account (never logged,
   # answered no-store). No data mounts. Migrations stay with `backend` (it starts after it is healthy).
   bot-api:
+    init: true
     build:
       context: ..
       dockerfile: dashboard/backend/Dockerfile
@@ -61,8 +63,9 @@ services:
       DASHBOARD_SECRET_KEY: ${DASHBOARD_SECRET_KEY:?set DASHBOARD_SECRET_KEY}
     ports:
       - "127.0.0.1:${BOT_API_PORT:-9502}:8001"
+    # bash builtins only ($$ escapes compose interpolation): no Python start per check.
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/internal/healthz', timeout=4)"]
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8001 && printf 'GET /internal/healthz HTTP/1.0\\r\\n\\r\\n' >&3 && IFS= read -r -t 4 line <&3 && [[ $$line == 'HTTP/1.'?' 200'* ]]"]
       interval: 30s
       timeout: 5s
       start_period: 20s
