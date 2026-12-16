@@ -65,6 +65,7 @@ class LadderStopped(Exception):
 
 
 LADDER_STOPS = ("cancel", "stop_after_level")
+OPPOSITE = {"CALL": "PUT", "PUT": "CALL"}
 
 
 def _num(v):
@@ -281,13 +282,19 @@ class Bot:
         return None
 
     def handle_signal(self, sig):
-        """Classify one recorder signal and schedule a ladder for it. Returns the status recorded."""
+        """Classify one recorder signal and schedule a ladder for it. Returns the status recorded.
+
+        A channel switched to Reverse is traded in the opposite direction: the ladder row stores the traded
+        direction (every level uses it), the signal's own direction and reversed=1. The switch is read here only,
+        so turning it on or off changes new ladders and never a running one."""
         if not self.src.allowed(sig):
             return "other_channel"
         now = self.clock.now()
         channel = self.labels.get(sig.chat_id, sig.chat_id)
         po, aligned, lid, note = None, None, None, None
         expiry, exp_src = self._expiry(sig)
+        rev = sig.direction in OPPOSITE and sig.chat_id in self.cfg.reversed_channels
+        traded = OPPOSITE[sig.direction] if rev else sig.direction
         if sig.direction not in ("CALL", "PUT"):
             status = "unparsed"
         elif expiry is None:
@@ -298,7 +305,7 @@ class Bot:
                 status = "no_equivalent"
             else:
                 aligned = self._entry_time(sig, now, expiry)
-                lid = None if aligned is None else self.s.find_ladder(po, sig.direction, sig.entry_utc, aligned)
+                lid = None if aligned is None else self.s.find_ladder(po, traded, sig.entry_utc, aligned)
                 if aligned is None:
                     status = "late"   # Snad: a call posted at or after its own entry time is not traded
                 elif lid is not None:
@@ -307,16 +314,18 @@ class Bot:
                     status = stop[0]    # dashboard mode only: paused, stopping, or a daily limit hit
                 else:
                     lid = self.s.new_ladder(signal_id=sig.id, chat_id=sig.chat_id, channel=channel, asset=po,
-                                            direction=sig.direction, channel_entry_utc=sig.entry_utc,
-                                            aligned_entry_utc=aligned, seen_utc=now, status="scheduled",
-                                            expiry_s=expiry, expiry_source=exp_src)
+                                            direction=traded, signal_direction=sig.direction, reversed=int(rev),
+                                            channel_entry_utc=sig.entry_utc, aligned_entry_utc=aligned,
+                                            seen_utc=now, status="scheduled", expiry_s=expiry, expiry_source=exp_src)
                     status = "scheduled"
                     self.spawn(self.run_ladder(lid))
         self.s.add_signal(signal_id=sig.id, chat_id=sig.chat_id, channel=channel, asset_raw=sig.asset_raw,
                           asset=sig.asset, source=sig.source, po_asset=po, direction=sig.direction,
+                          traded_direction=traded, reversed=int(rev),
                           channel_entry_utc=sig.entry_utc, aligned_entry_utc=aligned,
                           mg_entries=json.dumps(sig.mg_entries), status=status, ladder_id=lid, seen_utc=now, note=note)
-        log.info("signal %s %s %s %s -> %s%s", sig.id, channel, sig.asset, sig.direction, status,
+        log.info("signal %s %s %s %s%s -> %s%s", sig.id, channel, sig.asset, sig.direction,
+                 f" REVERSED to {traded}" if rev else "", status,
                  f" at {time.strftime('%H:%M:%S', time.gmtime(aligned))}Z, {expiry} s ({exp_src})" if aligned else "")
         return status
 

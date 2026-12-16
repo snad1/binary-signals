@@ -167,6 +167,47 @@ describe("ChannelsClient", () => {
     expect(await screen.findByText("Archived channels are never traded.")).toBeTruthy();
   });
 
+  it("owner switches Reverse on a traded demo channel with a 2FA code; a user only sees it", async () => {
+    let calls = 0;
+    const { writes } = setup({
+      role: "owner",
+      handler: (m, url) => {
+        if (url === "/api/channels/3/accounts/7/reverse") {
+          calls += 1;
+          return calls === 1 ? json(403, { detail: "Confirm", code: "step_up_required" }) : json(200, { ...ACCOUNTS[0], reversed_channel_ids: [3] });
+        }
+        if (url === "/api/auth/step-up") return json(200, { last_2fa_at: "2026-12-02T10:00:00Z" });
+        return undefined;
+      },
+    });
+    const pocket = await screen.findByRole("row", { name: "PocketSignals" });
+    // only on a channel the account trades
+    expect(within(screen.getByRole("row", { name: "Magic Trader" })).queryByRole("switch", { name: /Reverse/ })).toBeNull();
+    const rev = within(pocket).getByRole("switch", { name: "Reverse PocketSignals on Alice demo" });
+    expect(rev.getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(rev);
+    fireEvent.change(await screen.findByLabelText("6-digit code"), { target: { value: "123456" } });
+    fireEvent.click(screen.getByText("Confirm"));
+    await waitFor(() => expect(calls).toBe(2));
+    expect(writes()).toEqual([
+      { method: "PUT", url: "/api/channels/3/accounts/7/reverse", body: { enabled: true } },
+      { method: "POST", url: "/api/auth/step-up", body: { code: "123456" } },
+      { method: "PUT", url: "/api/channels/3/accounts/7/reverse", body: { enabled: true } },
+    ]);
+    cleanup();
+    vi.unstubAllGlobals();
+    setup({ accounts: [{ ...ACCOUNTS[0], reversed_channel_ids: [3] }] });
+    const row = await screen.findByRole("row", { name: "PocketSignals" });
+    expect(within(row).queryByRole("switch", { name: /Reverse/ })).toBeNull();
+    expect(within(row).getByText("Reversed")).toBeTruthy();
+  });
+
+  it("no Reverse switch on a real or tournament account", async () => {
+    setup({ role: "owner", accounts: [{ ...ACCOUNTS[0], kind: "real" }, { ...ACCOUNTS[0], id: 8, label: "Cup", kind: "tournament" }] });
+    const pocket = await screen.findByRole("row", { name: "PocketSignals" });
+    expect(within(pocket).queryByRole("switch", { name: /Reverse/ })).toBeNull();
+  });
+
   it("owner adds a channel by link with timezone, format and template", async () => {
     const { writes } = setup({ role: "owner", handler: (m, url) => (m === "POST" && url === "/api/channels" ? json(201, channel({ id: 9, label: "New", status: "onboarding" })) : undefined) });
     const form = await screen.findByRole("form", { name: "Add channel" });

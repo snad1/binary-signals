@@ -672,6 +672,7 @@ export function ChannelsClient() {
                     <td className="py-3 pr-4">{formatText(c.format)}</td>
                     {accounts.map((a) => {
                       const on = a.channel_ids.includes(c.id);
+                      const reversed = (a.reversed_channel_ids ?? []).includes(c.id);
                       return (
                         <td key={a.id} className="py-3 pr-4">
                           <Switch
@@ -683,6 +684,24 @@ export function ChannelsClient() {
                               void act(`/api/channels/${c.id}/accounts/${a.id}`, { method: "PUT", body: { enabled: !on } }, [TRADING_KEY])
                             }
                           />
+                          {on && isOwner && a.kind === "demo" ? (
+                            <div className="mt-2 flex items-center gap-2 text-p2 text-muted">
+                              <Switch
+                                on={reversed}
+                                label={`Reverse ${c.label} on ${a.label}`}
+                                disabled={busy}
+                                title="Trade this channel's signals the opposite way (PUT becomes CALL). Applies to new ladders only; asks for a 2FA code."
+                                onChange={() =>
+                                  void act(`/api/channels/${c.id}/accounts/${a.id}/reverse`, { method: "PUT", body: { enabled: !reversed } }, [TRADING_KEY])
+                                }
+                              />
+                              Reverse
+                            </div>
+                          ) : on && reversed ? (
+                            <div className="mt-2">
+                              <Tag tone="warning">Reversed</Tag>
+                            </div>
+                          ) : null}
                         </td>
                       );
                     })}

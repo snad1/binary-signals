@@ -188,6 +188,13 @@ channels from here only when it runs in dashboard mode (see "Bot link"); in file
   **Delete** only for an onboarding channel with no samples, with step-up; anything else is archived.
 - **Trading switches**: per PO account (`po_account_channels`), scoped by `owned()` (another user's account answers
   404). Switching a channel on for a REAL account needs step-up; switching off never does.
+- **Reverse** (owner only, step-up 2FA both ways, `PUT /api/channels/{id}/accounts/{account}/reverse`): under a
+  trading switch that is on, for a DEMO account. The bot then trades that channel's signals in the opposite direction
+  on that account (PUT becomes CALL, CALL becomes PUT) on every Martingale level of the ladder. It applies to ladders
+  that start afterwards; a running ladder keeps its direction. Switching trading off for the channel drops the
+  Reverse setting with it. Real and tournament accounts answer 409 `demo_only` (a tournament dry run copies its demo
+  account's ladders, reversed ones included). The account's user sees a "Reversed" tag. The bot payload carries
+  `reversed_channels` only while one is on, so no other account's config version changes.
 - **Nudge** (bot chats only: a positive id or a username ending in `bot`): command, quiet minutes, gap minutes, on/off,
   the same block the recorder's `nudge_loop` reads.
 - **Export** (`GET /api/channels/export`, owner): the `channels:` block `recorder/config.yaml` would hold (archived
@@ -200,7 +207,8 @@ channels from here only when it runs in dashboard mode (see "Bot link"); in file
   the owner's PO account (the only one, or `--account-id`); switches are only added, never removed.
 - **Audit**: `channel_created`, `_updated` (with the changed fields), `_samples_added`, `_sample_deleted`, `_ready`,
   `_archived`, `_restored`, `_deleted`, `_nudge_updated` (before and after), `channel_trading_on` / `_off` (account,
-  kind, account's user), and `channels_imported` from the CLI.
+  kind, account's user; `reverse_was_on` when a reversed channel is switched off), `channel_reverse_on` / `_off`, and
+  `channels_imported` from the CLI.
 
 ## Money settings (Epic 5)
 
@@ -346,6 +354,13 @@ sent, for any range, per account, plus more.
   channel (a shared ladder counts for each channel), the source's own accuracy claim (PocketSignals cards, the
   recorder's `accuracy_NN` flag in `signals.db`) and lead time (signal seen to entry). Splits with fewer than 30
   entries are greyed and tagged "too small". No verdicts are drawn.
+- **Reverse: as posted vs opposite** (`reverse` in the response): ladders traded as posted vs reversed side by side
+  (ladders, won, full losses, P&L, first-entry rate with 95% interval and break-even at the average payout, the
+  `report.group_stats` definitions), and a shadow comparison per channel and for all channels, from day one and for
+  channels never switched: every settled first entry judged as posted and as the opposite direction (a win as posted
+  is a loss the other way; ties are not first entries and count on neither side). Only recorded outcomes are used,
+  no extra trades. Each ladder stores `direction` (traded), `signal_direction` (as posted) and `reversed`; rows from
+  before the switch existed count as posted. The ladders CSV has both new columns.
 - **Channels' claims** (`/api/analytics/claims`, paper, unverified; channel data, so every signed-in user sees it):
   per channel the recorder's own `bs.claims` numbers for the range (signals per day, OTC %, Deriv %, late %, claimed
   first-entry rate with interval, level histogram, sequences won vs break-even, results never posted, after the day's
@@ -612,7 +627,9 @@ with the account) and `bot_status.daily_pnl`/`daily_stop`; it changes no existin
 both tables (the supervisor and its workers stop being able to call) and the two columns. `0009` adds
 `recorder_tokens`; it changes no existing rows, and its downgrade drops it (a recorder in dashboard mode then gets 401
 and keeps its cached list). `0011` adds `ladder_controls` (per-ladder Live page requests, cascade-deleted with the
-account); it changes no existing rows, and its downgrade drops the table with that history. Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
+account); it changes no existing rows, and its downgrade drops the table with that history. `0013` adds
+`po_account_channels.reverse` (boolean, default false, so every existing switch stays as posted); its downgrade drops
+the column, and with it any Reverse that was on. Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
 only. The `settings` key/value table from `0001` stays unused.
 
 ## Deploying with Coolify (binary.snadstudio.com)

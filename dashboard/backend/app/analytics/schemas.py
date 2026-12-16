@@ -86,6 +86,33 @@ class AccountRow(BaseModel):
     first_entry: FirstEntry
 
 
+class ReverseGroup(BaseModel):
+    """Ladders traded as posted (`normal`) or reversed, with the report's figures."""
+    key: str
+    label: str
+    ladders: int
+    finished: int
+    won: int
+    full_loss: int
+    pnl: float
+    first_entry: FirstEntry
+
+
+class ShadowRow(BaseModel):
+    """One channel's (or all channels', `all`) first entries judged as posted and as the opposite direction."""
+    channel: str
+    all: bool
+    n: int
+    reversed_n: int
+    as_posted: RateRow
+    opposite: RateRow
+
+
+class Reverse(BaseModel):
+    groups: list[ReverseGroup]
+    shadow: list[ShadowRow]
+
+
 class Analytics(BaseModel):
     scope: str
     account_id: int | None
@@ -100,6 +127,8 @@ class Analytics(BaseModel):
     features: list[FeatureTable]
     first_entries: int
     min_n: int
+    # reversed vs as-posted ladders, and every channel's first entries judged both ways (channel Reverse switch)
+    reverse: Reverse | None = None
     # the single account's kind, and its money unit: "T" (tournament units) or "$"
     kind: str | None = None
     unit: str = "$"

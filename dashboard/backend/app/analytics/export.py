@@ -5,7 +5,7 @@ from collections.abc import Iterable
 
 LADDER_COLUMNS = ("account_id", "id", "signal_id", "channel", "chat_id", "asset", "direction", "status",
                   "final_level", "pnl", "payout_pct", "channel_entry_utc", "aligned_entry_utc", "seen_utc",
-                  "created_utc", "started_utc", "ended_utc", "note")
+                  "created_utc", "started_utc", "ended_utc", "note", "signal_direction", "reversed")
 ORDER_COLUMNS = ("account_id", "id", "ladder_id", "level", "attempt", "stake", "payout_pct", "status", "open_utc",
                  "expected_close_utc", "close_utc", "result", "pnl", "balance_before", "note")
 _FORMULA_START = ("=", "+", "-", "@", "\t", "\r")

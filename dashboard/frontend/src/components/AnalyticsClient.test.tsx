@@ -245,3 +245,33 @@ describe("tournament dry run", () => {
     expect(screen.getAllByText("-$2.50").length).toBeGreaterThan(0);
   });
 });
+
+describe("Reverse panel", () => {
+  const reverse = {
+    groups: [
+      { key: "normal" as const, label: "As posted", ladders: 40, finished: 40, won: 39, full_loss: 1, pnl: 12.5, first_entry: { ...fe, wins: 20, n: 40, rate: 0.5, ci_low: 0.35, ci_high: 0.65, break_even: 0.54 } },
+      { key: "reversed" as const, label: "Reversed", ladders: 3, finished: 3, won: 3, full_loss: 0, pnl: -1.25, first_entry: { ...fe, wins: 2, n: 3, rate: 0.667, ci_low: 0.2, ci_high: 0.94, break_even: 0.54 } },
+    ],
+    shadow: [
+      { channel: "All channels", all: true, n: 43, reversed_n: 3, as_posted: row("as_posted", 21, 43), opposite: row("opposite", 22, 43) },
+      { channel: "Magic Trader", all: false, n: 5, reversed_n: 0, as_posted: row("as_posted", 2, 5), opposite: row("opposite", 3, 5) },
+    ],
+  };
+
+  it("shows reversed vs as posted and the shadow rows, and only when the API sends them", () => {
+    render(<AnalyticsView data={{ ...analytics("account", 1), reverse }} tz="UTC" />);
+    const groups = screen.getByRole("table", { name: "Reversed vs as posted" });
+    const rev = within(groups).getByText("Reversed").closest("tr") as HTMLElement;
+    expect(rev.textContent).toContain("-$1.25");
+    expect(rev.textContent).toContain("67% of 3 (20%-94%)");
+    expect(rev.className).toContain("text-subtle");
+    const shadow = screen.getByRole("table", { name: "Shadow comparison" });
+    const magic = within(shadow).getByText("Magic Trader").closest("tr") as HTMLElement;
+    expect(magic.textContent).toContain("40% (30%-70%)");
+    expect(magic.textContent).toContain("60% (30%-70%)");
+    expect(within(magic).getByText("too small")).toBeTruthy();
+    cleanup();
+    render(<AnalyticsView data={analytics("account", 1)} tz="UTC" />);
+    expect(screen.queryByRole("table", { name: "Shadow comparison" })).toBeNull();
+  });
+});

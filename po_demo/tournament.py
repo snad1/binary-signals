@@ -377,6 +377,17 @@ def _ro(path):
     return con
 
 
+def _col(row, name, default=None):
+    """A column of a demo database row, or `default` when that database predates the column."""
+    return row[name] if name in row.keys() else default  # noqa: SIM118 (`in` on a sqlite3.Row checks the values)
+
+
+def _reverse_of(sl):
+    """The demo ladder's reverse fields, so a dry copy follows the direction the demo account TRADED (its
+    `direction`) and records the same reversal. A demo database from before Reverse has neither column."""
+    return {"signal_direction": _col(sl, "signal_direction"), "reversed": int(bool(_col(sl, "reversed", 0)))}
+
+
 class DryRun:
     """The tournament worker in dry mode: follows one DEMO account's database read-only and records what the
     tournament would have traded on the same signals. No socket, no session, no order ever leaves the process."""
@@ -458,7 +469,8 @@ class DryRun:
         base = dict(signal_id=r["signal_id"], chat_id=r["chat_id"], channel=r["channel"], asset_raw=r["asset_raw"],
                     asset=r["asset"], source=r["source"], po_asset=r["po_asset"], direction=r["direction"],
                     channel_entry_utc=r["channel_entry_utc"], aligned_entry_utc=r["aligned_entry_utc"],
-                    mg_entries=r["mg_entries"], seen_utc=self.now())
+                    mg_entries=r["mg_entries"], seen_utc=self.now(), traded_direction=_col(r, "traded_direction"),
+                    reversed=int(bool(_col(r, "reversed", 0))))
         stop = self.stop_reason()
         if stop:
             self.s.add_signal(**base, status=stop, note="dry: tournament worker paused")
@@ -475,7 +487,7 @@ class DryRun:
                                 asset=sl["asset"], direction=sl["direction"], channel_entry_utc=sl["channel_entry_utc"],
                                 aligned_entry_utc=sl["aligned_entry_utc"], seen_utc=self.now(), status="scheduled",
                                 expiry_s=sl["expiry_s"], expiry_source=sl["expiry_source"],
-                                note=f"dry: replays demo ladder #{sl['id']}")
+                                note=f"dry: replays demo ladder #{sl['id']}", **_reverse_of(sl))
         self.s.meta(f"shadow_ladder:{lid}", sl["id"])
         self.s.add_signal(**base, status="scheduled", ladder_id=lid)
 

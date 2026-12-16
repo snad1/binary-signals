@@ -339,6 +339,8 @@ export interface TradingAccount {
   user_id: number;
   user_email: string;
   channel_ids: number[];
+  /** Channels this account trades in the opposite direction (owner's Reverse switch, demo accounts only). */
+  reversed_channel_ids?: number[];
 }
 
 export interface ChannelsExport {
@@ -696,9 +698,36 @@ export interface Analytics {
   features: FeatureTable[];
   first_entries: number;
   min_n: number;
+  /** Channel Reverse: ladders as posted vs reversed, and each channel's first entries judged both ways. */
+  reverse?: AnalyticsReverse | null;
   /** One account's kind and money unit: "T" for a tournament account (its dry run), "$" otherwise. */
   kind?: PoKind | null;
   unit?: string;
+}
+
+export interface ReverseGroup {
+  key: "normal" | "reversed";
+  label: string;
+  ladders: number;
+  finished: number;
+  won: number;
+  full_loss: number;
+  pnl: number;
+  first_entry: FirstEntry;
+}
+
+export interface ShadowRow {
+  channel: string;
+  all: boolean;
+  n: number;
+  reversed_n: number;
+  as_posted: RateRow;
+  opposite: RateRow;
+}
+
+export interface AnalyticsReverse {
+  groups: ReverseGroup[];
+  shadow: ShadowRow[];
 }
 
 export interface ClaimRate {

@@ -99,6 +99,13 @@ Dashboard mode (`"settings_source": "dashboard", "dashboard_account_id": N`, opt
 - Status to the dashboard every 30 s and on every change: heartbeat, connected, demo verified, balance, applied
   config/money/control version, state, settings source, HALT reason, ladders running and scheduled, a note.
 - `python -m po_demo.bot check` in dashboard mode also pulls the config once and prints its version and counts.
+- Reverse (the dashboard's per-channel switch, or `config.json` `"reversed_channels": [<chat id>, ...]` in file
+  mode): a reversed channel's signal is traded in the opposite direction. The ladder row keeps the traded direction
+  in `direction` (every level, reconcile and the tournament dry run use it), the posted one in `signal_direction` and
+  `reversed = 1`; `signals_seen` gets `traded_direction` and `reversed`. The switch is read only when a signal becomes
+  a ladder, so turning it on or off never changes a running ladder. The same-trade check (one ladder per asset and
+  direction) uses the traded direction. Older databases get the columns on open (`reversed` 0). Deploy this bot
+  version before switching Reverse on in the dashboard: an older bot ignores the key and trades as posted.
 
 ## One worker per account (Epic 8 phase B)
 `config.json`: `"settings_source": "dashboard", "bot_mode": "supervisor"` (default `"bot_mode": "single"`: exactly
@@ -168,7 +175,7 @@ past ones become `missed_restart`.
   settings rules shared with the dashboard).
 - `data/po_demo.db`: `signals_seen`, `ladders` (signal, channel, asset, direction, channel vs aligned entry,
   status, final level, P&L), `orders` (level, attempt, stake, payout, open/close times, result, P&L, deal id).
-- `config.example.json` -> `/opt/po-demo/config.json` (optional): `channels`, `exposure_cap`, `min_entry_payout_pct`, `max_ladder_cost`, `signals_db`.
+- `config.example.json` -> `/opt/po-demo/config.json` (optional): `channels`, `exposure_cap`, `min_entry_payout_pct`, `max_ladder_cost`, `signals_db`, `reversed_channels`.
   Env overrides: `PO_DEMO_ROOT`, `PO_DEMO_CONFIG`, `PO_DEMO_SIGNALS_DB`, `PO_DEMO_EXPOSURE_CAP`.
 - `report.py`: per channel and overall: ladders, wins at each level, full losses, first-entry (L0) win rate
   with 95% Wilson CI vs break-even at the observed payout, net P&L, max drawdown, peak money at risk,
