@@ -14,13 +14,14 @@ SCHEMA = """
 CREATE TABLE IF NOT EXISTS signals_seen(
   signal_id INTEGER PRIMARY KEY, chat_id TEXT, channel TEXT, asset_raw TEXT, asset TEXT, source TEXT,
   po_asset TEXT, direction TEXT, channel_entry_utc INTEGER, aligned_entry_utc INTEGER, mg_entries TEXT,
-  status TEXT, ladder_id INTEGER, seen_utc REAL, note TEXT, account_id INTEGER NOT NULL DEFAULT {aid});
+  status TEXT, ladder_id INTEGER, seen_utc REAL, note TEXT, account_id INTEGER NOT NULL DEFAULT {aid},
+  traded_direction TEXT, reversed INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS ladders(
   id INTEGER PRIMARY KEY AUTOINCREMENT, signal_id INTEGER UNIQUE, chat_id TEXT, channel TEXT,
   asset TEXT, direction TEXT, channel_entry_utc INTEGER, aligned_entry_utc INTEGER, seen_utc REAL,
   status TEXT, final_level INTEGER, pnl REAL DEFAULT 0, payout_pct REAL,
   created_utc REAL, started_utc REAL, ended_utc REAL, note TEXT, account_id INTEGER NOT NULL DEFAULT {aid},
-  expiry_s INTEGER, expiry_source TEXT);
+  expiry_s INTEGER, expiry_source TEXT, signal_direction TEXT, reversed INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS orders(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ladder_id INTEGER NOT NULL, level INTEGER NOT NULL,
   attempt INTEGER NOT NULL DEFAULT 0, stake REAL, payout_pct REAL, request_id TEXT UNIQUE, deal_id TEXT,
@@ -36,7 +37,13 @@ OPEN_ORDER_STATES = ("sending", "open", "unconfirmed")
 ACCOUNT_TABLES = ("signals_seen", "ladders", "orders")
 ACTIVE_LADDER_STATES = ("scheduled", "running")
 # Columns added after the first release, created on open when missing (NULL on older rows = 300 s, "fixed").
-LATE_COLUMNS = (("ladders", "expiry_s", "INTEGER"), ("ladders", "expiry_source", "TEXT"))
+# Channel reverse: `ladders.direction` is always the TRADED direction; `signal_direction` is what the channel posted
+# and `reversed` is 1 when the bot traded the opposite. Older rows get reversed 0 and a NULL signal_direction
+# (= direction, nothing was ever reversed before these columns existed).
+LATE_COLUMNS = (("ladders", "expiry_s", "INTEGER"), ("ladders", "expiry_source", "TEXT"),
+                ("ladders", "signal_direction", "TEXT"), ("ladders", "reversed", "INTEGER NOT NULL DEFAULT 0"),
+                ("signals_seen", "traded_direction", "TEXT"),
+                ("signals_seen", "reversed", "INTEGER NOT NULL DEFAULT 0"))
 
 
 class ForeignDatabase(Exception):

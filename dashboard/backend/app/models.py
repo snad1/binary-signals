@@ -220,7 +220,11 @@ class ChannelSample(Base):
 
 
 class AccountChannel(Base):
-    """A PO account trades this channel. Only `recording` channels get rows; archiving removes them."""
+    """A PO account trades this channel. Only `recording` channels get rows; archiving removes them.
+
+    `reverse` (migration 0013): the bot trades this channel's signals in the opposite direction on this account.
+    Owner only, with step-up; read by the bot for new ladders only. Switching trading off drops the row, so a channel
+    switched on again starts with reverse off."""
 
     __tablename__ = "po_account_channels"
 
@@ -228,6 +232,7 @@ class AccountChannel(Base):
     channel_id: Mapped[int] = mapped_column(ForeignKey("channels.id", ondelete="CASCADE"), primary_key=True,
                                             index=True)
     created_at: Mapped[datetime] = _now()
+    reverse: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
 
 class Setting(Base):

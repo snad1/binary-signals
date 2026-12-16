@@ -64,6 +64,9 @@ class Settings:
     root: str = "/opt/po-demo"
     signals_db: str = "/opt/binary-signals/data/signals.db"
     channels: dict = field(default_factory=lambda: dict(DEFAULT_CHANNELS))
+    # bare chat ids whose signals are traded in the OPPOSITE direction (the dashboard's per-channel Reverse switch,
+    # or config.json `reversed_channels`). Read once per new ladder; a running ladder keeps its direction.
+    reversed_channels: frozenset = frozenset()
     expiry_s: int = 300
     # "fixed" keeps file mode as it always was (every ladder 5 min on 5-minute marks); dashboard mode defaults to
     # "signal" (po_demo.money_rules), where each ladder takes the signal's own expiry and aligns its entry to it.
@@ -155,7 +158,7 @@ class Settings:
         return os.path.join(self.data_dir, "HALT")
 
     def apply(self, cfg):
-        """Apply a config dict (keys: channels, exposure_cap, min_entry_payout_pct, max_ladder_cost,
+        """Apply a config dict (keys: channels, reversed_channels, exposure_cap, min_entry_payout_pct, max_ladder_cost,
         min_running_payout_pct, hold_below_pct, hold_max_s, signals_db, the Epic 8 keys settings_source,
         dashboard_url, dashboard_account_id, and the phase B keys bot_mode, legacy_account_id, session_source).
         Base stake, expiry, Martingale depth and the payout floor are not read
@@ -163,6 +166,8 @@ class Settings:
         Demo hosts are not configurable."""
         if cfg.get("channels"):
             self.channels = normalize_channels(cfg["channels"])
+        if cfg.get("reversed_channels") is not None:
+            self.reversed_channels = frozenset(bare_id(c) for c in cfg["reversed_channels"])
         for key in ("exposure_cap", "min_entry_payout_pct", "max_ladder_cost", "min_running_payout_pct",
                     "hold_below_pct", "hold_max_s"):
             if cfg.get(key) is not None:
@@ -190,11 +195,11 @@ class Settings:
             self.tournament_shadow_account_id = int(cfg["tournament_shadow_account_id"])
         return self
 
-    def with_dashboard(self, channels, money, daily=(None, None)):
-        """A NEW Settings with the dashboard's channels and money keys (po_demo.money_rules.to_po_config units)
-        over this one, plus the daily (loss stop, profit target). The original is left untouched, so a ladder
-        holding it keeps its settings."""
-        out = dataclasses.replace(self, channels=dict(channels))
+    def with_dashboard(self, channels, money, daily=(None, None), reversed_channels=frozenset()):
+        """A NEW Settings with the dashboard's channels, reversed channels and money keys
+        (po_demo.money_rules.to_po_config units) over this one, plus the daily (loss stop, profit target). The
+        original is left untouched, so a ladder holding it keeps its settings."""
+        out = dataclasses.replace(self, channels=dict(channels), reversed_channels=frozenset(reversed_channels))
         for key in DASHBOARD_MONEY_KEYS:
             if key == "expiry_mode":
                 out.expiry_mode = str(money.get(key) or "fixed")

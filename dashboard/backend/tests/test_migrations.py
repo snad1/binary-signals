@@ -27,7 +27,7 @@ TABLES_0009 = TABLES_0008 | {"recorder_tokens"}
 TABLES_0010 = TABLES_0009 | {"alert_rules", "alert_state", "alerts", "alert_users", "alert_link_codes"}
 TABLES_0011 = TABLES_0010 | {"ladder_controls"}
 TABLES = TABLES_0011 | {"tournament_settings"}
-HEAD = "0012"
+HEAD = "0013"
 COLS_0002 = {"users": {"totp_confirmed_at", "totp_last_step", "disabled_at"},
              "auth_sessions": {"token_hash", "stage", "last_2fa_at", "ip", "user_agent"},
              "audit_log": {"ip", "user_agent"}}
@@ -477,4 +477,31 @@ def test_0012_tournament_up_and_down(engine):
         assert _tables(con) == TABLES_0011
         assert con.execute(text("SELECT kind FROM po_accounts")).one() == ("demo",)
         command.upgrade(_cfg(con), "head")
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD
+
+
+def test_0013_channel_reverse_up_and_down_keeps_the_switches(engine):
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0012")
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('a@b.c', 'h') RETURNING id")).scalar()
+        acc = con.execute(text("INSERT INTO po_accounts(user_id, label) VALUES (:u, 'd') RETURNING id"),
+                          {"u": uid}).scalar()
+        ch = con.execute(text("INSERT INTO channels(peer, chat_id, label, status) VALUES ('-1001', '1', 'c', "
+                              "'recording') RETURNING id")).scalar()
+        con.execute(text("INSERT INTO po_account_channels(account_id, channel_id) VALUES (:a, :c)"),
+                    {"a": acc, "c": ch})
+        assert "reverse" not in _columns(con, "po_account_channels")
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0013")
+        assert con.execute(text("SELECT account_id, channel_id, reverse FROM po_account_channels")).one() == (
+            acc, ch, False)
+        con.execute(text("UPDATE po_account_channels SET reverse = true"))
+    with pytest.raises(IntegrityError), engine.begin() as con:
+        con.execute(text("UPDATE po_account_channels SET reverse = NULL"))
+    with engine.begin() as con:
+        command.downgrade(_cfg(con), "0012")
+        assert "reverse" not in _columns(con, "po_account_channels")
+        assert con.execute(text("SELECT account_id, channel_id FROM po_account_channels")).one() == (acc, ch)
+        command.upgrade(_cfg(con), "head")
+        assert con.execute(text("SELECT reverse FROM po_account_channels")).scalar() is False
         assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD

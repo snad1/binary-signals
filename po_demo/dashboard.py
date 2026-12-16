@@ -73,6 +73,8 @@ class RemoteConfig:
     raw: dict = field(repr=False, compare=False)
     # tournament accounts only: {name, ref, start_balance, max_stake} (see parse_tournament_config)
     tournament: dict | None = None
+    # bare chat ids (a subset of `channels`) whose signals the bot trades in the opposite direction
+    reversed_channels: frozenset = frozenset()
 
 
 def _is_int(v):
@@ -132,6 +134,7 @@ def _parse(payload, account_id, want_kind):
     for k, v in chans.items():
         if not (isinstance(k, str) and _CHAT_RE.match(k) and isinstance(v, str) and 0 < len(v) <= 200):
             raise InvalidConfig("a channel entry is malformed")
+    reversed_channels = _reversed_channels(payload.get("reversed_channels"), chans)
     money = payload.get("money")
     if not isinstance(money, dict) or not _is_int(money.get("version")) or not isinstance(money.get("values"), dict):
         raise InvalidConfig("money settings missing")
@@ -162,7 +165,17 @@ def _parse(payload, account_id, want_kind):
                         ladders=ladders, ladder_version=ladder_version)
     return RemoteConfig(version=version, account_id=account_id, enabled=acc["enabled"], channels=dict(chans),
                         money=dict(values), money_version=money["version"], controls=controls, raw=payload,
-                        tournament=tournament)
+                        tournament=tournament, reversed_channels=reversed_channels)
+
+
+def _reversed_channels(rc, chans):
+    """The optional `reversed_channels` list (a dashboard without the Reverse switch, or with none on, sends no key).
+    Every entry must be one of the account's traded channels, so a typo can never reverse something unexpected."""
+    if rc is None:
+        return frozenset()
+    if not isinstance(rc, list) or not all(isinstance(c, str) and c in chans for c in rc):
+        raise InvalidConfig("reversed channels malformed")
+    return frozenset(rc)
 
 
 LADDER_ACTIONS = ("cancel", "stop_after_level")
@@ -454,8 +467,9 @@ class Sync:
                 save_cache(self.cache_path, payload)
             except OSError as e:
                 log.warning("could not write the dashboard cache: %s", type(e).__name__)
-            log.info("dashboard config %s taken: money v%s, controls v%s, %d channels%s", rc.version,
-                     rc.money_version, rc.controls.version, len(rc.channels), "" if rc.enabled else ", account off")
+            log.info("dashboard config %s taken: money v%s, controls v%s, %d channels (%d reversed)%s", rc.version,
+                     rc.money_version, rc.controls.version, len(rc.channels), len(rc.reversed_channels),
+                     "" if rc.enabled else ", account off")
         return changed
 
     def _failed(self, why, level=logging.WARNING):
@@ -474,7 +488,8 @@ class Sync:
         m = self.current.money
         daily = ((m.get("daily_loss_stop"), m.get("daily_profit_target")) if self.base.bot_mode == "supervisor"
                  else (None, None))
-        return self.base.with_dashboard(self.current.channels, money_rules.to_po_config(m), daily)
+        return self.base.with_dashboard(self.current.channels, money_rules.to_po_config(m), daily,
+                                        self.current.reversed_channels)
 
     def controls(self):
         return self.current.controls if self.current is not None else Controls()

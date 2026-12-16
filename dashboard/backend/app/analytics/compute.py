@@ -175,12 +175,13 @@ def per_asset(ladders: list[dict], orders: list[dict], signals: list[dict]) -> l
 
 def first_entries(ladders: list[dict], orders: list[dict], signals: list[dict], accuracy: dict[int, int]) -> list[dict]:
     """Every settled first order (level 0, win or loss: the report's first-entry definition) with the features of
-    its ladder and signal(s). A ladder shared by several channels lists each of them."""
+    its ladder and signal(s). A ladder shared by several channels lists each of them; `chan_rev` says per channel
+    whether that channel's signal was reversed (rows from before Reverse count as not reversed)."""
     by_id = {x["id"]: x for x in ladders}
     chans = collections.defaultdict(list)
     for s in signals:
         if s["ladder_id"] in by_id:
-            chans[s["ladder_id"]].append(s["channel"] or s["chat_id"] or "?")
+            chans[s["ladder_id"]].append((s["channel"] or s["chat_id"] or "?", bool(s.get("reversed"))))
     out = []
     for o in orders:
         if o["level"] != 0 or o["result"] not in ("win", "loss"):
@@ -189,12 +190,80 @@ def first_entries(ladders: list[dict], orders: list[dict], signals: list[dict], 
         if x is None:
             continue
         seen, entry = x.get("seen_utc"), x.get("aligned_entry_utc")
+        rev = bool(x.get("reversed"))
+        chan_rev = dict(chans.get(x["id"]) or [(x["channel"] or x["chat_id"] or "?", rev)])
         out.append({"win": o["result"] == "win", "payout": o["payout_pct"], "t": o["open_utc"] or entry,
                     "direction": (x["direction"] or "?").upper(), "asset": x["asset"],
-                    "channels": sorted(set(chans.get(x["id"]) or [x["channel"] or x["chat_id"] or "?"])),
+                    "channels": sorted(chan_rev), "reversed": rev, "chan_rev": chan_rev,
                     "accuracy": accuracy.get(x["signal_id"]) if x.get("signal_id") is not None else None,
                     "lead_s": (entry - seen) if entry is not None and seen is not None else None})
     return out
+
+
+REVERSE_GROUPS = (("normal", "As posted", False), ("reversed", "Reversed", True))
+
+
+def reverse_split(ladders: list[dict], orders: list[dict]) -> list[dict]:
+    """Ladders traded as posted vs reversed: ladders, won, full losses, P&L and the first-entry win rate with its
+    95% range and break-even at its average payout. One pass with the definitions of report.group_stats (a test
+    checks them against it), because calling it per group also sorts every order for risk and drawdown."""
+    acc = {want: {"ladders": 0, "finished": 0, "won": 0, "full_loss": 0, "pnl": 0.0, "l0_k": 0, "l0_n": 0, "pcts": []}
+           for _, _, want in REVERSE_GROUPS}
+    rev_of = {}
+    for x in ladders:
+        rev = rev_of[x["id"]] = bool(x.get("reversed"))
+        r = acc[rev]
+        r["ladders"] += 1
+        r["pnl"] += x["pnl"] or 0.0
+        if x["status"] in FINISHED:
+            r["finished"] += 1
+            r["won" if x["status"] == "won" else "full_loss"] += 1
+    for o in orders:
+        rev = rev_of.get(o["ladder_id"])
+        if rev is None or o["level"] != 0 or o["result"] not in ("win", "loss"):
+            continue
+        r = acc[rev]
+        r["l0_n"] += 1
+        r["l0_k"] += o["result"] == "win"
+        if o["payout_pct"]:
+            r["pcts"].append(o["payout_pct"])
+    out = []
+    for key, label, want in REVERSE_GROUPS:
+        r = acc[want]
+        st = {"l0_k": r["l0_k"], "l0_n": r["l0_n"],
+              "ratio": math.fsum(r["pcts"]) / len(r["pcts"]) / 100.0 if r["pcts"] else None}
+        out.append({"key": key, "label": label, "ladders": r["ladders"], "finished": r["finished"], "won": r["won"],
+                    "full_loss": r["full_loss"], "pnl": round(r["pnl"], 2), "first_entry": _first_entry(st)})
+    return out
+
+
+def shadow_opposite(entries: list[dict]) -> list[dict]:
+    """Per channel (and all channels), the first-entry win rate of following the signal as posted vs trading the
+    opposite, from the recorded first entries only (no extra trades). A first entry traded as posted that won is a
+    win as posted and a loss for the opposite; a reversed one is judged the other way round. Ties are not first
+    entries (the report's definition), so they count on neither side. Rows with at least one entry only."""
+    groups: dict[str, list] = collections.defaultdict(lambda: [0, 0, 0, []])
+
+    def add(key: str, win_as_posted: bool, rev: bool, payout: float | None) -> None:
+        g = groups[key]
+        g[0] += 1
+        g[1] += win_as_posted
+        g[2] += rev
+        if payout:
+            g[3].append(payout)
+
+    for e in entries:
+        add("", e["win"] != e["reversed"], e["reversed"], e["payout"])
+        for ch, rev in e["chan_rev"].items():
+            add(ch, e["win"] != rev, rev, e["payout"])
+    keys = ([""] if "" in groups else []) + sorted((k for k in groups if k), key=lambda k: (-groups[k][0], k))
+    rows = []
+    for k in keys:
+        n, k_posted, n_rev, pcts = groups[k]
+        rows.append({"channel": k or "All channels", "all": not k, "n": n, "reversed_n": n_rev,
+                     "as_posted": fx.rate_row("as_posted", "As posted", k_posted, n, pcts),
+                     "opposite": fx.rate_row("opposite", "Opposite", n - k_posted, n, pcts)})
+    return rows
 
 
 def feature_tables(entries: list[dict], zone: ZoneInfo | None) -> list[dict]:
@@ -258,6 +327,7 @@ def analytics(ladders: list[dict], orders: list[dict], signals: list[dict], star
         "assets": per_asset(lad, ords, sigs),
         "features": feature_tables(entries, zone),
         "first_entries": len(entries),
+        "reverse": {"groups": reverse_split(lad, ords), "shadow": shadow_opposite(entries)},
     }
 
 

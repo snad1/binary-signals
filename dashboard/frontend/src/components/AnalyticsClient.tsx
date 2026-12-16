@@ -3,7 +3,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
 
-import type { Analytics, AssetRow, Claims, ClaimsChannel, FeatureTable, PoAccount } from "@/lib/api";
+import type { Analytics, AnalyticsReverse, AssetRow, Claims, ClaimsChannel, FeatureTable, PoAccount, RateRow } from "@/lib/api";
 import { ApiError, getJson } from "@/lib/api";
 import { dateTime, level, money as fmtMoney, pct, signedMoney as fmtSigned } from "@/lib/format";
 import { browserTimeZone, offsetLabel, presetRange, rangeQuery, type UtcRange } from "@/lib/range";
@@ -233,8 +233,92 @@ export function AnalyticsView({ data, tz }: { data: Analytics; tz: string }) {
       </div>
 
       <AssetsTable assets={data.assets} unit={unit} />
+      {data.reverse ? <ReversePanel reverse={data.reverse} minN={data.min_n} unit={unit} /> : null}
       <FeatureTables tables={data.features} minN={data.min_n} total={data.first_entries} />
     </div>
+  );
+}
+
+function rateCell(r: RateRow): string {
+  return r.n ? `${pct(r.rate)} (${interval(r.ci_low, r.ci_high)})` : "-";
+}
+
+/** Channel Reverse: ladders traded as posted vs reversed with the report's figures, and the shadow comparison of
+ *  every channel's first entries judged as posted and as the opposite direction (from recorded outcomes only). */
+export function ReversePanel({ reverse, minN, unit }: { reverse: AnalyticsReverse; minN: number; unit: string }) {
+  const { signedMoney } = fmt(unit);
+  return (
+    <Panel title="Reverse: as posted vs opposite">
+      <p className="mb-3 text-p2 text-muted">
+        {`A channel switched to Reverse is traded the opposite way (PUT becomes CALL). First entry = the first order of each ladder; ties count on neither side. Rows with fewer than ${minN} entries are greyed: compare them after two or three weeks.`}
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[640px]" aria-label="Reversed vs as posted">
+          <thead>
+            <tr className="border-b border-border-subtle">
+              <th className={th}>Traded</th>
+              <th className={`${th} text-right`}>Ladders</th>
+              <th className={`${th} text-right`}>Won</th>
+              <th className={`${th} text-right`}>Lost all</th>
+              <th className={`${th} text-right`}>P&amp;L</th>
+              <th className={`${th} text-right`}>First entry (95%)</th>
+              <th className={`${th} text-right`}>Break-even</th>
+            </tr>
+          </thead>
+          <tbody>
+            {reverse.groups.map((g) => (
+              <tr key={g.key} className={`border-b border-border-subtle last:border-0 ${g.first_entry.n < minN ? "text-subtle" : ""}`}>
+                <td className={`${td} font-semibold`}>{g.label}</td>
+                <td className={num}>{g.ladders}</td>
+                <td className={num}>{g.won}</td>
+                <td className={num}>{g.full_loss}</td>
+                <td className={`${num} ${pnlCls(g.pnl)}`}>{signedMoney(g.pnl)}</td>
+                <td className={num}>
+                  {g.first_entry.n ? `${pct(g.first_entry.rate)} of ${g.first_entry.n} (${interval(g.first_entry.ci_low, g.first_entry.ci_high)})` : "-"}
+                </td>
+                <td className={num}>{pct(g.first_entry.break_even)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <h3 className="mb-1 mt-4 text-p1 font-semibold">Shadow: what the opposite direction would have scored</h3>
+      <p className="mb-2 text-p2 text-muted">
+        Every channel, switched or not: each settled first entry judged as posted and as the opposite (a win as posted is a loss the other way). No extra trades.
+      </p>
+      {reverse.shadow.length ? (
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[640px]" aria-label="Shadow comparison">
+            <thead>
+              <tr className="border-b border-border-subtle">
+                <th className={th}>Channel</th>
+                <th className={`${th} text-right`}>n</th>
+                <th className={`${th} text-right`}>Reversed</th>
+                <th className={`${th} text-right`}>As posted (95%)</th>
+                <th className={`${th} text-right`}>Opposite (95%)</th>
+                <th className={`${th} text-right`}>Break-even</th>
+              </tr>
+            </thead>
+            <tbody>
+              {reverse.shadow.map((r) => (
+                <tr key={r.all ? "*all" : r.channel} className={`border-b border-border-subtle last:border-0 ${r.as_posted.small ? "text-subtle" : ""}`}>
+                  <td className={`${td} ${r.all ? "font-semibold" : ""}`}>
+                    {r.channel} {r.as_posted.small ? <Tag>too small</Tag> : null}
+                  </td>
+                  <td className={num}>{r.n}</td>
+                  <td className={num}>{r.reversed_n}</td>
+                  <td className={num}>{rateCell(r.as_posted)}</td>
+                  <td className={num}>{rateCell(r.opposite)}</td>
+                  <td className={num}>{pct(r.as_posted.break_even)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      ) : (
+        <p className="text-p1 text-muted">No settled first entries in this range.</p>
+      )}
+    </Panel>
   );
 }
 
