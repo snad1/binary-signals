@@ -767,6 +767,47 @@ export interface ClaimsChannel {
   report_lines: string[];
 }
 
+export type VolumePeriod = "day" | "week" | "month";
+export type VolumeGroup = "total" | "channel" | "account";
+
+/** One row of /api/analytics/volume: what the bot staked in one period (all Martingale levels) and how it did. */
+export interface VolumeRow {
+  period: string;
+  group: VolumeGroup;
+  key: string;
+  label: string;
+  volume: number;
+  orders: number;
+  ladders: number;
+  won: number;
+  full_loss: number;
+  stopped: number;
+  pnl: number;
+  return_pct: number | null;
+  avg_ladder_volume: number | null;
+  max_ladder_volume: number;
+  biggest_stake: number;
+  deepest_level: number | null;
+}
+
+/** /api/analytics/volume: one page of rows (newest period first) plus the range's totals. */
+export interface Volume {
+  scope: "account" | "all";
+  account_id: number | null;
+  unavailable: number[];
+  tz: string;
+  period: VolumePeriod;
+  group: VolumeGroup;
+  totals: VolumeRow;
+  periods: number;
+  rows: VolumeRow[];
+  total_rows: number;
+  limit: number;
+  offset: number;
+  data_as_of: number | null;
+  unit: string;
+}
+
 /** /api/analytics/claims: the channels' own claimed results (paper, unverified). */
 export interface Claims {
   range: { start: number | null; end: number | null };

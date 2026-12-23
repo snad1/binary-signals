@@ -192,3 +192,41 @@ class Claims(BaseModel):
     data_as_of: float | None = None
     payout: float
     channels: list[ClaimsChannel]
+
+
+class VolumeRow(BaseModel):
+    """Traded volume of one period and group key (or the range's totals): the stakes of every order placed."""
+    period: str
+    group: str
+    key: str
+    label: str
+    volume: float
+    orders: int
+    ladders: int
+    won: int
+    full_loss: int
+    stopped: int
+    pnl: float
+    return_pct: float | None
+    avg_ladder_volume: float | None
+    max_ladder_volume: float
+    biggest_stake: float
+    deepest_level: int | None
+
+
+class Volume(BaseModel):
+    scope: str
+    account_id: int | None
+    unavailable: list[int] = []
+    tz: str
+    period: str
+    group: str
+    totals: VolumeRow
+    periods: int
+    rows: list[VolumeRow]
+    # rows of every page; `rows` is the page [offset, offset + limit)
+    total_rows: int
+    limit: int
+    offset: int
+    data_as_of: float | None = None
+    unit: str = "$"

@@ -56,6 +56,13 @@ const ACCOUNT: PoAccount = {
   session_fingerprint: null, session_updated_at: null, endpoints: [], created_at: "2026-12-01T10:00:00Z", last_test: null,
 };
 
+// a full first page (the server's 100) of fires, then one older alert
+const FULL: AlertList = {
+  unread: 0,
+  items: Array.from({ length: 100 }, (_, i) => ({ ...LIST.items[1], id: 200 - i, title: `Alert ${200 - i}` })),
+};
+const OLDER: AlertList = { unread: 0, items: [{ ...LIST.items[1], id: 50, title: "The oldest alert" }] };
+
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
@@ -64,7 +71,7 @@ function isDisabled(el: HTMLElement): boolean {
   return (el as HTMLInputElement | HTMLButtonElement).disabled;
 }
 
-function setup({ role = "user", linked = false, telegram = true }: { role?: string; linked?: boolean; telegram?: boolean } = {}) {
+function setup({ role = "user", linked = false, telegram = true, firstPage = LIST }: { role?: string; linked?: boolean; telegram?: boolean; firstPage?: AlertList } = {}) {
   const calls: { method: string; url: string; body: unknown }[] = [];
   let isLinked = linked;
   const meta = telegram ? META : { ...META, telegram: { configured: false, bot_username: null } };
@@ -84,7 +91,8 @@ function setup({ role = "user", linked = false, telegram = true }: { role?: stri
       if (url === "/api/po-accounts") return json(200, [ACCOUNT]);
       if (url === "/api/alerts/rules?account_id=1") return json(200, RULES);
       if (url === "/api/alerts/rules/1") return json(200, { ...RULES, rules: body.rules.map((r: { rule: string }) => ({ ...r, is_default: false })) });
-      if (url === "/api/alerts" && method === "GET") return json(200, LIST);
+      if (url === "/api/alerts" && method === "GET") return json(200, firstPage);
+      if (url.startsWith("/api/alerts?before=") && method === "GET") return json(200, OLDER);
       if (url === "/api/alerts/read") return json(200, { unread: 0 });
       if (url === "/api/alerts/telegram/code") {
         return json(200, { code: "ABCD2345", expires_at: "2026-12-04T10:10:00Z", link: "https://t.me/bsdash_alerts_bot?start=ABCD2345" });
@@ -152,6 +160,22 @@ describe("AlertsClient", { timeout: 20_000 }, () => {
     expect(screen.getByTestId("unread").textContent).toBe("1 unread");
     fireEvent.click(screen.getByRole("button", { name: "Mark all read" }));
     await waitFor(() => expect(calls.some((c) => c.url === "/api/alerts/read" && JSON.stringify(c.body) === '{"all":true}')).toBe(true));
+  });
+
+  it("loads older alerts page by page and hides the button on the last page", async () => {
+    const calls = setup({ firstPage: FULL });
+    const hist = await screen.findByRole("list", { name: "Alert history" });
+    expect(within(hist).getAllByRole("listitem")).toHaveLength(100);
+    fireEvent.click(screen.getByRole("button", { name: "Load older alerts" }));
+    expect(await screen.findByText("The oldest alert")).toBeTruthy();
+    expect(calls.some((c) => c.url === "/api/alerts?before=101")).toBe(true);
+    await waitFor(() => expect(screen.queryByRole("button", { name: "Load older alerts" })).toBeNull());
+  });
+
+  it("shows no older-alerts button when the first page is short", async () => {
+    setup();
+    await screen.findByRole("list", { name: "Alert history" });
+    expect(screen.queryByRole("button", { name: "Load older alerts" })).toBeNull();
   });
 
   it("gets a one-time code with the bot's t.me link", async () => {

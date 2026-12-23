@@ -9,7 +9,7 @@ from datetime import timedelta
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from fastapi import APIRouter, Query, Request
-from sqlalchemy import func, select, update
+from sqlalchemy import func, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from .. import clock
@@ -229,10 +229,18 @@ def _unread(db: Session, user_id: int) -> int:
 
 
 @router.get("", response_model=AlertList)
-def list_alerts(auth: UserAuth, db: DB) -> AlertList:
-    """The caller's last LIST_LIMIT alerts, newest first, with the unread count."""
-    rows = db.scalars(select(Alert).where(Alert.user_id == auth.user.id)
-                      .order_by(Alert.created_at.desc(), Alert.id.desc()).limit(LIST_LIMIT)).all()
+def list_alerts(auth: UserAuth, db: DB, limit: int = Query(LIST_LIMIT, ge=1, le=500),
+                before: int | None = Query(None, ge=1)) -> AlertList:
+    """The caller's alerts, newest first, `limit` (default LIST_LIMIT) at a time, with the unread count. Page with
+    `before=<id of the last alert seen>`: the next page continues after it in the same (time, id) order, which the
+    (user_id, created_at) index serves."""
+    q = select(Alert).where(Alert.user_id == auth.user.id)
+    if before is not None:
+        at = db.scalar(select(Alert.created_at).where(Alert.id == before, Alert.user_id == auth.user.id))
+        if at is None:
+            return AlertList(unread=_unread(db, auth.user.id), items=[])
+        q = q.where(tuple_(Alert.created_at, Alert.id) < tuple_(at, before))
+    rows = db.scalars(q.order_by(Alert.created_at.desc(), Alert.id.desc()).limit(limit)).all()
     return AlertList(unread=_unread(db, auth.user.id), items=[_out(a) for a in rows])
 
 

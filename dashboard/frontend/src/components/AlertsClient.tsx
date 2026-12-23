@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 
 import { useMe } from "@/components/AuthGate";
@@ -19,12 +19,15 @@ import {
 } from "@/lib/alerts";
 import { errorText } from "@/lib/auth";
 import { when } from "@/lib/format";
+import { nextBefore, pagedUrl } from "@/lib/paging";
 
 import { Switch } from "./controls";
 import { Alert, Button, Field, Panel, Tag } from "./ui";
 
 const LINK_POLL_MS = 5_000;
 const LIST_POLL_MS = 30_000;
+// the server's default page size of /api/alerts (alerts LIST_LIMIT)
+const ALERTS_PAGE = 100;
 
 function TelegramPanel({ prefs, meta }: { prefs: AlertPrefs; meta: AlertsMeta }) {
   const qc = useQueryClient();
@@ -328,9 +331,11 @@ function RulesPanel({ meta, initialAccount }: { meta: AlertsMeta; initialAccount
 
 function History() {
   const qc = useQueryClient();
-  const list = useQuery({
+  const list = useInfiniteQuery({
     queryKey: ["alerts"],
-    queryFn: ({ signal }) => getJson<AlertList>("/api/alerts", signal),
+    initialPageParam: null as number | null,
+    queryFn: ({ pageParam, signal }) => getJson<AlertList>(pagedUrl("/api/alerts", pageParam), signal),
+    getNextPageParam: (last) => nextBefore(last.items, ALERTS_PAGE, (a) => a.id),
     refetchInterval: LIST_POLL_MS,
   });
   const [error, setError] = useState<string | null>(null);
@@ -347,7 +352,8 @@ function History() {
 
   if (list.isError) return <Alert>Could not load the alerts.</Alert>;
   if (!list.data) return <p className="text-p1 text-muted">Loading the alerts</p>;
-  const { items, unread } = list.data;
+  const items = list.data.pages.flatMap((p) => p.items);
+  const unread = list.data.pages[0]?.unread ?? 0;
   return (
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-3">
@@ -391,6 +397,13 @@ function History() {
           ))}
         </ol>
       )}
+      {list.hasNextPage ? (
+        <div>
+          <Button variant="secondary" onClick={() => void list.fetchNextPage()} disabled={list.isFetchingNextPage}>
+            Load older alerts
+          </Button>
+        </div>
+      ) : null}
     </div>
   );
 }

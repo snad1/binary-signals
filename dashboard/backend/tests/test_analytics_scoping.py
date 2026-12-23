@@ -62,3 +62,23 @@ def test_user_without_accounts_gets_no_accounts(auth_app, people):  # noqa: F811
     _, _, bob = people["bob"]
     r = bob.get("/api/analytics", params={"account_id": "all"})
     assert r.status_code == 403 and r.json()["code"] == "no_accounts"
+
+
+def test_volume_is_scoped_like_the_page(auth_app, people):  # noqa: F811
+    owner, alice, bob, legacy, a1, a2, b1 = _setup(auth_app, people)
+    mine = alice.get("/api/analytics/volume", params={"account_id": "all", "group": "account", "period": "month"})
+    assert mine.status_code == 200
+    body = mine.json()
+    assert {r["key"] for r in body["rows"]} == {str(a1), str(a2)} and body["totals"]["volume"] == 2.0
+    assert {r["label"] for r in body["rows"]} == {"Alice one", "Alice two"}
+    assert alice.get("/api/analytics/volume", params={"account_id": a1}).json()["totals"]["volume"] == 1.0
+    for acc in (legacy, b1):
+        r = alice.get("/api/analytics/volume", params={"account_id": acc})
+        assert r.status_code == 404 and r.json()["code"] == "not_found"
+        assert alice.get("/api/analytics/export/volume.csv", params={"account_id": acc}).status_code == 404
+    assert bob.get("/api/analytics/volume", params={"account_id": "all"}).json()["totals"]["volume"] == 1.0
+    every = owner.get("/api/analytics/volume", params={"account_id": "all", "group": "account"}).json()
+    assert {r["key"] for r in every["rows"]} >= {str(a1), str(a2), str(b1)}
+    rows = list(csv.DictReader(io.StringIO(alice.get(
+        "/api/analytics/export/volume.csv", params={"account_id": "all", "group": "account"}).text)))
+    assert {r["key"] for r in rows[:-1]} == {str(a1), str(a2)} and rows[-1]["volume"] == "2.0"

@@ -203,12 +203,16 @@ def set_control(account_id: int, body: ControlIn, request: Request, auth: UserAu
 
 
 @router.get("/accounts/{account_id}/history", response_model=list[ControlVersion])
-def history(account_id: int, auth: UserAuth, db: DB) -> list[ControlVersion]:
-    """Every recorded control request, newest first."""
+def history(account_id: int, auth: UserAuth, db: DB, limit: int = Query(100, ge=1, le=500),
+            before: int | None = Query(None, ge=1)) -> list[ControlVersion]:
+    """Recorded control requests, newest first, `limit` at a time; page with `before=<smallest version seen>`."""
     a, _ = _load(db, auth, account_id)
     by = aliased(User)
-    rows = db.execute(select(BotControl, by.email).outerjoin(by, by.id == BotControl.created_by)
-                      .where(BotControl.account_id == a.id).order_by(BotControl.version.desc())).all()
+    q = (select(BotControl, by.email).outerjoin(by, by.id == BotControl.created_by)
+         .where(BotControl.account_id == a.id))
+    if before is not None:
+        q = q.where(BotControl.version < before)
+    rows = db.execute(q.order_by(BotControl.version.desc()).limit(limit)).all()
     return [ControlVersion(version=r.version, action=r.action, state=ControlState(**controls.state(r)),
                            created_at=r.created_at, created_by=email, applied_at=r.applied_at) for r, email in rows]
 

@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 
 import {
@@ -18,6 +18,7 @@ import {
 } from "@/lib/api";
 import { errorText } from "@/lib/auth";
 import { ago, dateTime, level, money, signedMoney, tone, when } from "@/lib/format";
+import { nextBefore, pagedUrl } from "@/lib/paging";
 
 import { useMe } from "./AuthGate";
 import { ConfirmDialog } from "./controls";
@@ -451,24 +452,39 @@ export function BotLinkPanel({ bot, nowMs }: { bot: BotLink | null; nowMs: numbe
   );
 }
 
+// the server's default page size of the history endpoints
+const HISTORY_PAGE = 100;
+
 function History({ accountId }: { accountId: number }) {
-  const hist = useQuery({
+  const hist = useInfiniteQuery({
     queryKey: ["live-history", accountId],
-    queryFn: ({ signal }) => getJson<ControlVersion[]>(`/api/live/accounts/${accountId}/history`, signal),
+    initialPageParam: null as number | null,
+    queryFn: ({ pageParam, signal }) => getJson<ControlVersion[]>(pagedUrl(`/api/live/accounts/${accountId}/history`, pageParam), signal),
+    getNextPageParam: (last) => nextBefore(last, HISTORY_PAGE, (h) => h.version),
   });
   if (hist.isError) return <Alert>Could not load the history.</Alert>;
   if (!hist.data) return <p className="text-p1 text-muted">Loading the history</p>;
-  if (hist.data.length === 0) return <p className="text-p1 text-muted">No control requests yet.</p>;
-  const newestApplied = Math.max(0, ...hist.data.filter((h) => h.applied_at).map((h) => h.version));
+  const versions = hist.data.pages.flat();
+  if (versions.length === 0) return <p className="text-p1 text-muted">No control requests yet.</p>;
+  const newestApplied = Math.max(0, ...versions.filter((h) => h.applied_at).map((h) => h.version));
   return (
+    <div>
     <ol className="flex flex-col gap-1.5" aria-label="Control history">
-      {hist.data.map((h) => (
+      {versions.map((h) => (
         <li key={h.version} className="text-p2 text-muted">
           <span className="font-semibold text-fg">{ACTION_LABEL[h.action]}</span>, {when(h.created_at)} by {h.created_by ?? "a deleted user"},{" "}
           {h.applied_at ? `applied ${when(h.applied_at)}` : h.version < newestApplied ? "superseded" : "not applied yet"}
         </li>
       ))}
     </ol>
+      {hist.hasNextPage ? (
+        <div className="mt-2">
+          <Button variant="secondary" onClick={() => void hist.fetchNextPage()} disabled={hist.isFetchingNextPage}>
+            Load older requests
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 

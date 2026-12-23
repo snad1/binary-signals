@@ -66,8 +66,12 @@ Analytics page's channels' claims; the image copies only those files and the pac
   (`{"action": "pause" | "resume" | "stop_after_current" | "clear_halt"}`), `GET /accounts/{id}/history`. See
   "Live view" below.
 - Analytics (`/api/analytics`, signed in, scoped like the Overview): `GET ?from=&to=&tz=&account_id=N|all`,
-  `GET /claims?from=&to=`, `GET /export/ladders.csv` and `/export/orders.csv` (same parameters). See "Analytics"
-  below.
+  `GET /claims?from=&to=`, `GET /volume?...&period=day|week|month&group=total|channel|account&limit=&offset=`,
+  `GET /export/ladders.csv`, `/export/orders.csv` and `/export/volume.csv` (same parameters). See "Analytics" below.
+- Paging: long lists keep their old default page and order and take `limit` (1-500) plus `before=<last key seen>`:
+  `GET /api/alerts` (100 per page, newest first), `GET /api/money/{id}/history` and `GET /api/live/accounts/{id}/history`
+  (100, `before` = version), `GET /api/admin/invites` (200, `before` = id), `GET /api/admin/audit` (as before). The
+  pages show a "Load older" button; the volume table pages with offsets.
 - Internal bot API (`/internal/bot/*`, its own app on a loopback-only port, never on the public site; bearer bot
   token): `GET /accounts/{id}/config`, `POST /accounts/{id}/status`, `GET /accounts/{id}/session` (phase B),
   `GET /supervisor/accounts` and `POST /supervisor/accounts/{id}/worker-token` (supervisor token), plus
@@ -369,6 +373,15 @@ sent, for any range, per account, plus more.
   recorder's `claimed_strategy.py --days 14 --compact` and `day_loss_check.py --yesterday` on the same `signals.db`
   and gets the same lines. The recorder's `claims.load` gained optional `since`/`until` arguments for past ranges;
   without them it behaves as before.
+- **Traded volume** (`/api/analytics/volume`, scoped like the page, same range and time zone): per day, ISO week
+  (Monday first) or month, for all channels together, each channel or (with `account_id=all`) each account: volume
+  (the stakes of every order placed, all Martingale levels; a `failed` order opened nothing and counts zero),
+  orders, ladders, won, lost all, stopped early, P&L, return on volume (P&L / volume), average and biggest ladder
+  volume (the Martingale exposure), biggest single stake and deepest level, plus the range's totals. A ladder counts
+  in the period of its entry (the P&L-per-day rule), for the channel that opened it, so channel rows add up to the
+  total; a ladder that placed no order adds nothing. Newest period first, 31 rows per page (API default 50, max
+  500); the CSV has every row and the totals last. Read from the same snapshot rows (stakes were already in
+  `po_demo.db`'s `orders`), cached 60 s; no bot or schema change.
 - **CSV export**: ladders and orders of the range, with an `account_id` column, scoped like the page; text cells
   that a spreadsheet would run as a formula get a leading quote.
 - **Speed**: every query reads the 60 s snapshot copies. Rows are read once per snapshot refresh; a result is fresh

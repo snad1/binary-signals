@@ -107,6 +107,13 @@ function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 }
 
+function volumePage(q: URLSearchParams) {
+  const offset = Number(q.get("offset") ?? 0);
+  const row = (i: number) => ({ period: `2027-01-${String(40 - i).padStart(2, "0")}`, group: "total", key: "", label: "All channels", volume: 10 + i, orders: 3, ladders: 2, won: 2, full_loss: 0, stopped: 0, pnl: 1.7, return_pct: 0.17, avg_ladder_volume: 5, max_ladder_volume: 7.92, biggest_stake: 4.74, deepest_level: 2 });
+  const rows = Array.from({ length: 40 }, (_, i) => row(i)).slice(offset, offset + Number(q.get("limit") ?? 50));
+  return { scope: "account", account_id: 7, unavailable: [], tz: "UTC", period: q.get("period"), group: q.get("group"), totals: { ...row(0), period: "all", label: "Total", volume: 1180, pnl: 68 }, periods: 40, rows, total_rows: 40, limit: Number(q.get("limit")), offset, data_as_of: null, unit: "$" };
+}
+
 function setup(role: "owner" | "user", accounts: PoAccount[]) {
   const urls: string[] = [];
   const me: Me = { id: 2, email: "alice@x.io", role, stage: "full", last_2fa_at: null, recovery_codes_left: 10 };
@@ -117,6 +124,7 @@ function setup(role: "owner" | "user", accounts: PoAccount[]) {
       if (url === "/api/auth/me") return json(200, me);
       if (url === "/api/po-accounts") return json(200, accounts);
       if (url.startsWith("/api/analytics/claims")) return json(200, claims);
+      if (url.startsWith("/api/analytics/volume")) return json(200, volumePage(new URL(url, "http://x").searchParams));
       if (url.startsWith("/api/analytics")) {
         const acc = new URL(url, "http://x").searchParams.get("account_id");
         return json(200, analytics(acc === "all" ? "all" : "account", acc === "all" ? 1.5 : 4.25));
@@ -168,6 +176,24 @@ describe("AnalyticsClient", () => {
     expect(await screen.findByText("Per account", {}, WAIT)).toBeTruthy();
     expect(screen.getByText("Alice two")).toBeTruthy();
     expect(urls.some((u) => u.includes("account_id=all"))).toBe(true);
+  });
+
+  it("shows the traded volume with totals, pages through it and links the CSV", async () => {
+    const urls = setup("user", [account(7, "Alice one")]);
+    const table = await screen.findByRole("table", { name: "Traded volume" }, WAIT);
+    expect(within(table).getAllByRole("row").length).toBe(1 + 31 + 1); // head, one page, totals
+    expect(within(screen.getByTestId("volume-totals")).getByText("$1,180.00")).toBeTruthy();
+    expect(screen.getByText("Rows 1-31 of 40")).toBeTruthy();
+    expect(urls.some((u) => u.startsWith("/api/analytics/volume?") && u.includes("period=day") && u.includes("limit=31") && u.includes("offset=0"))).toBe(true);
+    fireEvent.click(screen.getByText("Older"));
+    expect(await screen.findByText("Rows 32-40 of 40", {}, WAIT)).toBeTruthy();
+    expect((screen.getByText("Older") as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.change(screen.getByLabelText("Volume period"), { target: { value: "month" } });
+    expect(await screen.findByText("Rows 1-31 of 40", {}, WAIT)).toBeTruthy();
+    expect(urls.some((u) => u.includes("period=month") && u.includes("offset=0"))).toBe(true);
+    const csv = screen.getByText("Export volume (CSV)") as HTMLAnchorElement;
+    expect(csv.getAttribute("href")).toMatch(/^\/api\/analytics\/export\/volume\.csv\?.*account_id=7.*period=month&group=total$/);
+    expect([...(screen.getByLabelText("Volume split") as HTMLSelectElement).options].map((o) => o.value)).toEqual(["total", "channel"]);
   });
 
   it("a user with one account gets no total option", async () => {

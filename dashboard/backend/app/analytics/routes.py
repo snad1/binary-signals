@@ -25,9 +25,10 @@ from ..summary import filter_range
 from ..timeparse import BadInstant, parse_instant
 from . import compute, export
 from . import features as fx
+from . import volume as vol
 from .cache import RowsCache, TTLCache
 from .claims import accuracy_claims, claims_report
-from .schemas import Analytics, Claims
+from .schemas import Analytics, Claims, Volume
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
@@ -173,6 +174,58 @@ def analytics(request: Request, auth: UserAuth,
     return Analytics(**cache.get_or_make(key, make, stale_ok=True), min_n=fx.MIN_N)
 
 
+def _volume_all(app, ts: list[Target], scope: str, start: float | None, end: float | None, zone: str, period: str,
+                group: str) -> dict:
+    """Every volume row of the range (cached 60 s like the page); pages are cut from it."""
+    cache, _ = _state(app)
+    single = scope == "account"
+
+    def make() -> dict:
+        parts, unavailable, as_of = _gather(app, ts, single)
+        labels = {t.account_id: t.label for t, _ in parts}
+        out = vol.volume([(t.account_id, rows) for t, rows in parts], start, end, tz=zone, period=period,
+                         group=group, labels=labels)
+        kind = parts[0][0].kind if single and parts else None
+        return {**out, "unavailable": unavailable, "data_as_of": as_of,
+                "unit": "T" if kind == "tournament" else "$"}
+
+    key = ("volume", scope, tuple((t.account_id, t.path) for t in ts), start, end, zone, period, group)
+    return cache.get_or_make(key, make, stale_ok=True)
+
+
+def _period_group(period: str, group: str, scope: str) -> None:
+    if period not in vol.PERIODS:
+        raise HTTPException(422, "period must be day, week or month")
+    if group not in vol.GROUPS:
+        raise HTTPException(422, "group must be total, channel or account")
+    if group == "account" and scope != "all":
+        raise HTTPException(422, "group=account needs account_id=all")
+
+
+@router.get("/volume", response_model=Volume)
+def volume(request: Request, auth: UserAuth,
+           from_: str | None = Query(None, alias="from", description="UTC epoch seconds/ms or ISO 8601"),
+           to: str | None = Query(None, description="exclusive end; UTC epoch seconds/ms or ISO 8601"),
+           tz: str | None = Query(None, description="UTC (default) or an IANA zone, for day/week/month edges"),
+           account_id: str | None = Query(None, description="a PO account id, or 'all' for the total"),
+           period: str = Query("day", description="day, week (ISO, Monday first) or month"),
+           group: str = Query("total", description="total, channel, or account (with account_id=all)"),
+           limit: int = Query(50, ge=1, le=500), offset: int = Query(0, ge=0)) -> Volume:
+    """Traded volume (sum of every placed order's stake, all Martingale levels), orders, ladders, P&L, return on
+    volume, deepest level and the biggest ladder per period, scoped like the Analytics page; newest period first,
+    one page of rows at a time with the range's totals."""
+    start, end = _range(from_, to)
+    zone = _tz(tz)
+    scope, ts = targets(request, auth, account_id)
+    _period_group(period, group, scope)
+    out = _volume_all(request.app, ts, scope, start, end, zone, period, group)
+    rows = out["rows"]
+    return Volume(scope=scope, account_id=ts[0].account_id if scope == "account" else None,
+                  unavailable=out["unavailable"], tz=zone, period=period, group=group, totals=out["totals"],
+                  periods=out["periods"], rows=rows[offset:offset + limit], total_rows=len(rows), limit=limit,
+                  offset=offset, data_as_of=out["data_as_of"], unit=out["unit"])
+
+
 @router.get("/claims", response_model=Claims)
 def claims(request: Request, auth: UserAuth,
            from_: str | None = Query(None, alias="from"), to: str | None = Query(None)) -> Claims:
@@ -196,20 +249,30 @@ def claims(request: Request, auth: UserAuth,
             responses={200: {"content": {"text/csv": {}}}})
 def export_csv(kind: str, request: Request, auth: UserAuth,
                from_: str | None = Query(None, alias="from"), to: str | None = Query(None),
-               account_id: str | None = Query(None)) -> Response:
-    """Ladders or orders of the range as CSV, one `account_id` column, scoped like the page."""
-    if kind not in ("ladders", "orders"):
-        raise HTTPException(404, "Unknown export; use ladders.csv or orders.csv")
+               account_id: str | None = Query(None), tz: str | None = Query(None),
+               period: str = Query("day"), group: str = Query("total")) -> Response:
+    """Ladders or orders of the range as CSV, one `account_id` column, scoped like the page; or every row of the
+    traded-volume table (`period`, `group`, `tz` as /volume, no paging) with the totals as the last row."""
+    if kind not in ("ladders", "orders", "volume"):
+        raise HTTPException(404, "Unknown export; use ladders.csv, orders.csv or volume.csv")
     start, end = _range(from_, to)
     scope, ts = targets(request, auth, account_id)
-    parts, _, _ = _gather(request.app, ts, single=scope == "account")
-    rows = []
-    for t, (lad, ords, sigs) in parts:
-        flad, fords, _ = filter_range(lad, ords, sigs, start, end)
-        for r in (flad if kind == "ladders" else fords):
-            rows.append({**r, "account_id": t.account_id})
-    cols = export.LADDER_COLUMNS if kind == "ladders" else export.ORDER_COLUMNS
-    name = f"{kind}_{'all' if scope == 'all' else parts[0][0].account_id if parts else 'none'}"
+    if kind == "volume":
+        zone = _tz(tz)
+        _period_group(period, group, scope)
+        out = _volume_all(request.app, ts, scope, start, end, zone, period, group)
+        rows, cols = [*out["rows"], out["totals"]], vol.COLUMNS
+        who = "all" if scope == "all" else ts[0].account_id
+        name = f"volume_{period}_{group}_{who}"
+    else:
+        parts, _, _ = _gather(request.app, ts, single=scope == "account")
+        rows = []
+        for t, (lad, ords, sigs) in parts:
+            flad, fords, _ = filter_range(lad, ords, sigs, start, end)
+            for r in (flad if kind == "ladders" else fords):
+                rows.append({**r, "account_id": t.account_id})
+        cols = export.LADDER_COLUMNS if kind == "ladders" else export.ORDER_COLUMNS
+        name = f"{kind}_{'all' if scope == 'all' else parts[0][0].account_id if parts else 'none'}"
     name += f"_{int(start) if start is not None else 'start'}_{int(end) if end is not None else 'now'}.csv"
     return Response(export.to_csv(rows, cols), media_type="text/csv; charset=utf-8",
                      headers={"Content-Disposition": f'attachment; filename="{name}"', "Cache-Control": "no-store"})
