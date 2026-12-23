@@ -13,6 +13,7 @@ import { BalanceChart, Bars, HBars, RateBars } from "./charts";
 import { RangePicker, type RangeState, useMinuteClock } from "./RangePicker";
 import { SummaryView } from "./SummaryView";
 import { Panel, Tag } from "./ui";
+import { VolumePanel } from "./VolumePanel";
 
 const noop = () => () => {};
 export const NO_ACCOUNTS = "Add a Pocket Option account to see its bot figures here.";
@@ -143,6 +144,15 @@ export function AnalyticsClient() {
         </div>
       ) : data.isPending && data.fetchStatus !== "idle" ? (
         <p className="rounded-md border border-border-subtle bg-surface p-4 text-p1 text-muted">Loading the numbers</p>
+      ) : null}
+      {accounts.isSuccess && (chosen !== null || isOwner) ? (
+        <VolumePanel
+          apiBase={() => analyticsUrl("/api/analytics/volume", utc(Date.now()), chosen, tz)}
+          csvBase={analyticsUrl("/api/analytics/export/volume.csv", utc(nowMs), chosen, tz)}
+          rangeKey={JSON.stringify([chosen, range.preset, tz, range.customFrom, range.customTo])}
+          allAccounts={chosen === "all"}
+          tz={tz}
+        />
       ) : null}
       {claims.data ? <ClaimsView data={claims.data} /> : null}
       {claims.isError ? (
@@ -397,6 +407,9 @@ function StoppedPanel({ data, tz }: { data: Analytics; tz: string }) {
             ))}
           </div>
           <div className="max-h-64 overflow-y-auto">
+            {st.ladders.length < st.count ? (
+              <p className="px-3 pb-1 text-p2 text-muted">{`The latest ${st.ladders.length} of ${st.count}; the ladders CSV has all of them.`}</p>
+            ) : null}
             <table className="w-full">
               <tbody>
                 {st.ladders.map((x) => (

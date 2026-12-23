@@ -8,7 +8,7 @@ that raises risk also needs the account label typed again. Until Epic 8 the bot 
 """
 import json
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
 from sqlalchemy import select
 from sqlalchemy.orm import Session, aliased
 
@@ -104,12 +104,16 @@ def get_settings(account_id: int, auth: UserAuth, db: DB) -> MoneyOut:
 
 
 @router.get("/{account_id}/history", response_model=list[VersionOut])
-def history(account_id: int, auth: UserAuth, db: DB) -> list[VersionOut]:
-    """Every saved version, newest first."""
+def history(account_id: int, auth: UserAuth, db: DB, limit: int = Query(100, ge=1, le=500),
+            before: int | None = Query(None, ge=1)) -> list[VersionOut]:
+    """Saved versions, newest first, `limit` at a time; page with `before=<smallest version seen>`."""
     a, _ = _load(db, account_id, auth.user)
     by = aliased(User)
-    rows = db.execute(select(MoneySettings, by.email).outerjoin(by, by.id == MoneySettings.created_by)
-                      .where(MoneySettings.account_id == a.id).order_by(MoneySettings.version.desc())).all()
+    q = (select(MoneySettings, by.email).outerjoin(by, by.id == MoneySettings.created_by)
+         .where(MoneySettings.account_id == a.id))
+    if before is not None:
+        q = q.where(MoneySettings.version < before)
+    rows = db.execute(q.order_by(MoneySettings.version.desc()).limit(limit)).all()
     return [VersionOut(version=r.version, values=store.current_values(r), changed=list(r.changed), source=r.source,
                        created_at=r.created_at, created_by=email) for r, email in rows]
 

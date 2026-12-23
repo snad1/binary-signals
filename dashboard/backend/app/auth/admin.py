@@ -72,8 +72,13 @@ def enable_user(user_id: int, auth: StepUpAuth, db: DB,
 
 
 @router.get("/invites", response_model=list[InviteOut])
-def list_invites(db: DB) -> list[InviteOut]:
-    return [_invite_out(i) for i in db.scalars(select(Invite).order_by(Invite.id.desc()).limit(200))]
+def list_invites(db: DB, limit: int = Query(200, ge=1, le=500),
+                 before: int | None = Query(None, ge=1)) -> list[InviteOut]:
+    """Newest first, `limit` at a time; page with `before=<smallest id seen>`."""
+    q = select(Invite)
+    if before is not None:
+        q = q.where(Invite.id < before)
+    return [_invite_out(i) for i in db.scalars(q.order_by(Invite.id.desc()).limit(limit))]
 
 
 @router.post("/invites", response_model=InviteCreatedOut, status_code=201)

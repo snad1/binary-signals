@@ -1,11 +1,12 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type FormEvent } from "react";
 
 import { apiFetch, getJson, type InviteRow, type UserRow } from "@/lib/api";
 import { errorText } from "@/lib/auth";
 import { when } from "@/lib/format";
+import { nextBefore, pagedUrl } from "@/lib/paging";
 
 import { Alert, Button, Field, Panel, Tag, type Tone } from "./ui";
 
@@ -16,9 +17,17 @@ const INVITE_TONE: Record<InviteRow["status"], Tone> = {
   expired: "warning",
 };
 
+// the server's default page size of /api/admin/invites
+const INVITES_PAGE = 200;
+
 function Invites() {
   const qc = useQueryClient();
-  const q = useQuery({ queryKey: ["invites"], queryFn: ({ signal }) => getJson<InviteRow[]>("/api/admin/invites", signal) });
+  const q = useInfiniteQuery({
+    queryKey: ["invites"],
+    initialPageParam: null as number | null,
+    queryFn: ({ pageParam, signal }) => getJson<InviteRow[]>(pagedUrl("/api/admin/invites", pageParam), signal),
+    getNextPageParam: (last) => nextBefore(last, INVITES_PAGE, (i) => i.id),
+  });
   const [email, setEmail] = useState("");
   const [link, setLink] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -78,7 +87,7 @@ function Invites() {
             </tr>
           </thead>
           <tbody>
-            {(q.data ?? []).map((i) => (
+            {(q.data?.pages.flat() ?? []).map((i) => (
               <tr key={i.id} className="border-t border-border-subtle">
                 <td className="py-2 pr-4">{i.email}</td>
                 <td className="py-2 pr-4">
@@ -96,6 +105,14 @@ function Invites() {
             ))}
           </tbody>
         </table>
+        {q.isSuccess && (q.data?.pages[0]?.length ?? 0) === 0 ? <p className="text-p1 text-muted">No invites yet.</p> : null}
+        {q.hasNextPage ? (
+          <div>
+            <Button variant="secondary" onClick={() => void q.fetchNextPage()} disabled={q.isFetchingNextPage}>
+              Load older invites
+            </Button>
+          </div>
+        ) : null}
       </div>
     </Panel>
   );

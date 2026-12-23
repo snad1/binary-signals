@@ -1,6 +1,6 @@
 "use client";
 
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 
 import {
@@ -18,6 +18,7 @@ import {
 } from "@/lib/api";
 import { errorText } from "@/lib/auth";
 import { level, money, when } from "@/lib/format";
+import { nextBefore, pagedUrl } from "@/lib/paging";
 
 import { ConfirmDialog, Switch } from "./controls";
 import { Alert, Button, Field, Panel, StatCard, Tag } from "./ui";
@@ -442,17 +443,24 @@ function MoneyForm({ settings, meta }: { settings: MoneySettings; meta: MoneyMet
   );
 }
 
+// the server's default page size of the history endpoints
+const HISTORY_PAGE = 100;
+
 function History({ accountId, meta }: { accountId: number; meta: MoneyMeta }) {
-  const hist = useQuery({
+  const hist = useInfiniteQuery({
     queryKey: ["money-history", accountId],
-    queryFn: ({ signal }) => getJson<MoneyVersion[]>(`/api/money/${accountId}/history`, signal),
+    initialPageParam: null as number | null,
+    queryFn: ({ pageParam, signal }) => getJson<MoneyVersion[]>(pagedUrl(`/api/money/${accountId}/history`, pageParam), signal),
+    getNextPageParam: (last) => nextBefore(last, HISTORY_PAGE, (h) => h.version),
   });
   if (hist.isError) return <Alert>Could not load the history.</Alert>;
   if (!hist.data) return <p className="text-p1 text-muted">Loading the history</p>;
-  if (hist.data.length === 0) return <p className="text-p1 text-muted">Nothing saved yet: the defaults (today&apos;s demo bot settings) apply.</p>;
+  const versions = hist.data.pages.flat();
+  if (versions.length === 0) return <p className="text-p1 text-muted">Nothing saved yet: the defaults (today&apos;s demo bot settings) apply.</p>;
   return (
+    <div>
     <ol className="flex flex-col gap-2" aria-label="Versions">
-      {hist.data.map((h) => (
+      {versions.map((h) => (
         <li key={h.version} className="rounded-md border border-border-subtle bg-surface-raised p-3 text-p1">
           <div className="flex flex-wrap items-center gap-2">
             <span className="font-semibold">Version {h.version}</span>
@@ -468,6 +476,14 @@ function History({ accountId, meta }: { accountId: number; meta: MoneyMeta }) {
         </li>
       ))}
     </ol>
+      {hist.hasNextPage ? (
+        <div className="mt-2">
+          <Button variant="secondary" onClick={() => void hist.fetchNextPage()} disabled={hist.isFetchingNextPage}>
+            Load older versions
+          </Button>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
