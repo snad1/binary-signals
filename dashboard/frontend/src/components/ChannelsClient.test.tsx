@@ -202,10 +202,11 @@ describe("ChannelsClient", () => {
     expect(within(row).getByText("Reversed")).toBeTruthy();
   });
 
-  it("no Reverse switch on a real or tournament account", async () => {
+  it("Reverse switch on a real account (the API allows it once real trading is on), none on a tournament", async () => {
     setup({ role: "owner", accounts: [{ ...ACCOUNTS[0], kind: "real" }, { ...ACCOUNTS[0], id: 8, label: "Cup", kind: "tournament" }] });
     const pocket = await screen.findByRole("row", { name: "PocketSignals" });
-    expect(within(pocket).queryByRole("switch", { name: /Reverse/ })).toBeNull();
+    expect(within(pocket).getByRole("switch", { name: "Reverse PocketSignals on Alice demo" })).toBeTruthy();
+    expect(within(pocket).queryByRole("switch", { name: "Reverse PocketSignals on Cup" })).toBeNull();
   });
 
   it("owner adds a channel by link with timezone, format and template", async () => {

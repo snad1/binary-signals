@@ -17,6 +17,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from .. import clock
+from ..accounts import real as real_trading
 from ..auth.core import AuthError, Client, audit
 from ..auth.deps import DB, Auth, ClientInfo, OwnerAuth, UserAuth, check_recent_2fa, owned
 from ..auth.schemas import OkOut
@@ -466,9 +467,9 @@ def set_reverse(channel_id: int, account_id: int, body: ToggleIn, auth: OwnerAut
         raise AuthError(404, "not_found", "No such Pocket Option account.")
     a, email = row
     ch = _load(db, channel_id)
-    if a.kind != "demo":
-        raise AuthError(409, "demo_only", "Reverse is for demo accounts only. A tournament dry run follows its demo "
-                                          "account's ladders, and real accounts are never traded.")
+    if a.kind != "demo" and not (a.kind == "real" and real_trading.is_on(db, a)):
+        raise AuthError(409, "demo_only", "Reverse is for demo accounts and for REAL accounts with real trading "
+                                          "switched on. A tournament dry run follows its demo account's ladders.")
     link = db.get(AccountChannel, (a.id, ch.id), with_for_update=True)
     if link is None or ch.status != "recording":
         raise AuthError(409, "not_trading", "Switch trading of this channel on for this account first.")

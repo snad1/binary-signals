@@ -14,13 +14,14 @@ from sqlalchemy.orm import Session
 from po_demo import money_rules
 
 from .. import clock
+from ..alerts.engine import deliver_one
 from ..auth.core import AuthError, Client, audit
 from ..auth.deps import DB, Auth, ClientInfo, StepUpAuth, UserAuth, check_recent_2fa, owned
 from ..auth.schemas import OkOut
 from ..botapi.inuse import session_in_use
-from ..models import PoAccount, TournamentSettings, User
+from ..models import PoAccount, RealTrading, TournamentSettings, User
 from ..money import store as money_store
-from . import frames
+from . import frames, real
 from . import tournament as tour
 from .check import run_check
 from .schemas import (
@@ -30,6 +31,8 @@ from .schemas import (
     AccountsMetaOut,
     EnableIn,
     LastTest,
+    RealOnIn,
+    RealOut,
     SessionIn,
     TournamentIn,
 )
@@ -48,7 +51,17 @@ def _out(a: PoAccount, email: str, db: Session | None = None) -> AccountOut:
                       session_fingerprint=a.session_fingerprint[:frames.FINGERPRINT_SHOWN]
                       if a.session_fingerprint else None,
                       session_updated_at=a.session_updated_at, endpoints=list(a.endpoints.get("urls", [])),
-                      created_at=a.created_at, last_test=last, tournament=t)
+                      created_at=a.created_at, last_test=last, tournament=t,
+                      real=_real_out(db, a) if db is not None else None)
+
+
+def _real_out(db: Session, a: PoAccount) -> RealOut | None:
+    if a.kind != real.KIND:
+        return None
+    r = real.row(db, a)
+    return RealOut(enabled=real.is_on(db, a), opt_in_id=r.opt_in_id if r else 0,
+                   opted_in_at=r.opted_in_at if r else None, off_at=r.off_at if r else None,
+                   off_reason=r.off_reason if r else None)
 
 
 def _load(db: Session, account_id: int, user: User, lock: bool = False) -> tuple[PoAccount, str]:
@@ -264,6 +277,74 @@ def delete_account(account_id: int, auth: StepUpAuth, db: DB, client: ClientInfo
     db.delete(a)
     db.commit()
     return OkOut()
+
+
+# ---------- real-money opt-in (docs/REAL_TRADING.md) ----------
+
+def _real_account(db: Session, account_id: int, auth: Auth) -> tuple[PoAccount, str]:
+    """A REAL account, locked, for the owner only (every real-money change also needs step-up 2FA)."""
+    if auth.user.role != "owner":
+        raise AuthError(403, "forbidden", "Only the owner can change real-money trading.")
+    a, email = _load(db, account_id, auth.user, lock=True)
+    if a.kind != real.KIND:
+        raise AuthError(409, "not_real", "Real-money trading is for REAL accounts only.")
+    return a, email
+
+
+def _real_alert(request: Request, db: Session, a: PoAccount, key: str, title: str, body: str) -> None:
+    """Alerts for the opt-in switch, committed, then sent at once (the alerts round retries a failure)."""
+    now = clock.now()
+    made = real.alert(db, a, key, title, body, f"{request.app.state.settings.dashboard_url.rstrip('/')}/accounts", now)
+    db.commit()
+    for al in made:
+        deliver_one(request.app.state.sessionmaker, request.app.state.telegram, al.id, now)
+
+
+@router.post("/{account_id}/real/on", response_model=AccountOut)
+def real_on(account_id: int, body: RealOnIn, request: Request, auth: StepUpAuth, db: DB,
+            client: ClientInfo) -> AccountOut:
+    """Owner + step-up + the account label typed again. Every switch-on is a new opt-in. The account then trades
+    real money with its own Money page settings, channels and Reverse. Audited `real_trading_on`, alerted."""
+    a, email = _real_account(db, account_id, auth)
+    if body.confirm.strip() != a.label:
+        raise AuthError(400, "confirmation_mismatch", "Type the account name exactly to switch on real trading.")
+    if a.session_enc is None:
+        raise AuthError(409, "no_session", "Add the REAL session to this account first.")
+    row = db.get(RealTrading, a.id, with_for_update=True)
+    if row is not None and row.enabled:
+        return _out(a, email, db)
+    if row is None:
+        row = RealTrading(account_id=a.id, opt_in_id=0)
+        db.add(row)
+    now = clock.now()
+    row.enabled, row.opt_in_id = True, (row.opt_in_id or 0) + 1
+    row.opted_in_at, row.opted_in_by, row.off_at, row.off_reason = now, auth.user.id, None, None
+    row.updated_at, row.updated_by = now, auth.user.id
+    _audit(db, "real_trading_on", client, auth, a, opt_in_id=row.opt_in_id)
+    db.flush()
+    _real_alert(request, db, a, f"on:{row.opt_in_id}", "REAL trading switched ON",
+                f"Opt-in #{row.opt_in_id} by {auth.user.email}. The bot now trades real money with this account's "
+                "Money page settings and channels. Switch it off on the Accounts page at any time.")
+    return _out(a, email, db)
+
+
+@router.post("/{account_id}/real/off", response_model=AccountOut)
+def real_off(account_id: int, request: Request, auth: StepUpAuth, db: DB, client: ClientInfo) -> AccountOut:
+    """Owner + step-up. No new ladder starts from the bot's next config pull (within about 30 s); a ladder with an
+    order open lets that order run to expiry and places no further level. Audited `real_trading_off`, alerted. The
+    account's own Switch off (no 2FA) stops real trading as well."""
+    a, email = _real_account(db, account_id, auth)
+    row = db.get(RealTrading, a.id, with_for_update=True)
+    if row is None or not row.enabled:
+        return _out(a, email, db)
+    now = clock.now()
+    row.enabled, row.off_at, row.off_reason, row.updated_at, row.updated_by = False, now, "owner", now, auth.user.id
+    _audit(db, "real_trading_off", client, auth, a, opt_in_id=row.opt_in_id)
+    db.flush()
+    _real_alert(request, db, a, f"off:{row.opt_in_id}", "REAL trading switched OFF",
+                f"Opt-in #{row.opt_in_id} ended by {auth.user.email}. No new real ladder starts; an order already open "
+                "runs to its expiry and no further level is placed.")
+    return _out(a, email, db)
 
 
 def _refuse_bot_session(request: Request, a: PoAccount) -> None:

@@ -9,6 +9,9 @@ DEMO_URLS = (
     "wss://demo-api-eu.po.market/socket.io/?EIO=4&transport=websocket",
     "wss://try-demo-eu.po.market/socket.io/?EIO=4&transport=websocket",
 )
+# Real-money mode only (po_demo/real.py, docs/REAL_TRADING.md): the trading host of a REAL Pocket Option account.
+# A demo client refuses it, a real client refuses every other host.
+REAL_HOSTS = frozenset({"api-eu.po.market"})
 HEADERS = {
     "Origin": "https://pocketoption.com",
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -123,6 +126,9 @@ class Settings:
     tournament_enabled: bool = False
     tournament_stake_ceiling: float = 25.0
     tournament_shadow_account_id: int = 0
+    # Real-money mode (docs/REAL_TRADING.md). Host-level switch, off by default: while false the supervisor starts no
+    # worker for a REAL account, whatever the dashboard says. The owner's per-account opt-in is the second switch.
+    real_trading_enabled: bool = False
 
     @property
     def data_dir(self):
@@ -196,6 +202,9 @@ class Settings:
             self.tournament_stake_ceiling = float(cfg["tournament_stake_ceiling"])
         if cfg.get("tournament_shadow_account_id") is not None:
             self.tournament_shadow_account_id = int(cfg["tournament_shadow_account_id"])
+        if "real_trading_enabled" in cfg:
+            # only a JSON true switches it on, as for tournament_enabled
+            self.real_trading_enabled = cfg["real_trading_enabled"] is True
         return self
 
     def with_dashboard(self, channels, money, daily=(None, None), reversed_channels=frozenset()):

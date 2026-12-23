@@ -22,6 +22,7 @@ import { nextBefore, pagedUrl } from "@/lib/paging";
 
 import { useMe } from "./AuthGate";
 import { ConfirmDialog } from "./controls";
+import { RealMoneyPanel } from "./RealMoney";
 import { TradedCards } from "./TradedCards";
 import { Alert, Button, Panel, StatCard, Tag } from "./ui";
 
@@ -333,7 +334,7 @@ export function BotRows({ accounts, picked, onPick, nowMs, showUser }: { account
                   <td className={td}>
                     <div className="font-semibold">
                       {a.label} <Tag tone={a.kind === "real" ? "danger" : a.kind === "tournament" ? "warning" : "primary"}>{a.kind.toUpperCase()}</Tag>
-                      {b?.mode ? <> <Tag tone="neutral">{b.mode === "dry" ? "DRY RUN" : "LIVE"}</Tag></> : null}
+                      {b?.mode ? <> <Tag tone={b.mode === "real" ? "danger" : "neutral"}>{b.mode === "dry" ? "DRY RUN" : b.mode === "real" ? "REAL MONEY" : "LIVE"}</Tag></> : null}
                     </div>
                     {showUser ? <div className="text-p2 text-muted">{a.user_email}</div> : null}
                   </td>
@@ -356,7 +357,9 @@ export function BotRows({ accounts, picked, onPick, nowMs, showUser }: { account
                     {b
                       ? b.mode === "dry"
                         ? "dry run, no Pocket Option connection"
-                        : `${b.connected ? "connected" : "not connected"}, ${b.demo_verified ? "demo verified" : "demo not verified"}`
+                        : a.kind === "real"
+                          ? `${b.connected ? "connected" : "not connected"}, ${a.real?.verified ? "real verified" : "real not verified"}`
+                          : `${b.connected ? "connected" : "not connected"}, ${b.demo_verified ? "demo verified" : "demo not verified"}`
                       : "-"}
                   </td>
                   <td className={num}>{b ? ago(b.received_at, nowMs) : "-"}</td>
@@ -659,6 +662,7 @@ export function LiveClient() {
   return (
     <div className="flex flex-col gap-5">
       {canShow ? <TradedCards accountId={pickedKey} label={picked?.label ?? null} enabled={canShow} /> : null}
+      {picked?.kind === "real" && picked.real ? <RealMoneyPanel real={picked.real} label={picked.label} /> : null}
       {accs.length ? <BotRows accounts={accs} picked={pickedKey} onPick={setPickedId} nowMs={now} showUser={isOwner} /> : null}
       <div className="flex flex-wrap items-center gap-3 text-p1 text-muted">
         {picked ? (

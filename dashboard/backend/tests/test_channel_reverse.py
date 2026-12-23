@@ -88,7 +88,7 @@ def test_trading_off_drops_reverse_and_on_again_starts_as_posted(auth_app, peopl
     assert "reversed_channels" not in _config(auth_app, acc)
 
 
-def test_real_account_payload_never_carries_reverse_and_is_still_refused(auth_app, people):
+def test_real_account_payload_carries_reverse_only_once_opted_in_and_demo_bot_refuses_it(auth_app, people):
     oid = people["owner"][0]
     cid = ready_channel(people["owner"][2])
     real = account(auth_app, oid, "Real", kind="real")
