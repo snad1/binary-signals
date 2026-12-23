@@ -14,6 +14,7 @@ from fastapi import APIRouter, HTTPException, Query, Request
 from fastapi.responses import Response
 from sqlalchemy import select
 
+from .. import clock
 from ..auth.core import AuthError
 from ..auth.deps import Auth, UserAuth, get_db, owned
 from ..live.data import Target, account_db_path, belongs_to, resolve
@@ -28,7 +29,7 @@ from . import features as fx
 from . import volume as vol
 from .cache import RowsCache, TTLCache
 from .claims import accuracy_claims, claims_report
-from .schemas import Analytics, Claims, Volume
+from .schemas import Analytics, Claims, Volume, VolumeCurrent
 
 router = APIRouter(prefix="/api/analytics", tags=["analytics"])
 
@@ -95,8 +96,9 @@ def targets(request: Request, auth: Auth, account: str | None) -> tuple[str, lis
     return "all", out
 
 
-def _load(app, t: Target) -> tuple[tuple[list, list, list], float | None]:
-    """The account's rows from its snapshot copy (empty when it has no data or the copy is another account's)."""
+def _load(app, t: Target, since: float | None = None) -> tuple[tuple[list, list, list], float | None]:
+    """The account's rows from its snapshot copy (empty when it has no data or the copy is another account's);
+    with `since`, only the ladders from then on and their orders, read straight from the copy."""
     if t.path is None:
         return _EMPTY, None
     _, rows = _state(app)
@@ -104,14 +106,14 @@ def _load(app, t: Target) -> tuple[tuple[list, list, list], float | None]:
     path = snap.get()
     if not belongs_to(path, t.account_id, app.state.settings):
         return _EMPTY, snap.status().snapshot_at
-    return rows.load(path), snap.status().snapshot_at
+    return (rows.load(path) if since is None else vol.load_recent(path, since)), snap.status().snapshot_at
 
 
-def _gather(app, ts: list[Target], single: bool):
+def _gather(app, ts: list[Target], single: bool, since: float | None = None):
     parts, unavailable, as_of = [], [], []
     for t in ts:
         try:
-            rows, at = _load(app, t)
+            rows, at = _load(app, t, since)
         except SourceUnavailable:
             if single:
                 raise HTTPException(503, "The bot data is not readable right now; see /api/health") from None
@@ -224,6 +226,34 @@ def volume(request: Request, auth: UserAuth,
                   unavailable=out["unavailable"], tz=zone, period=period, group=group, totals=out["totals"],
                   periods=out["periods"], rows=rows[offset:offset + limit], total_rows=len(rows), limit=limit,
                   offset=offset, data_as_of=out["data_as_of"], unit=out["unit"])
+
+
+@router.get("/volume/current", response_model=VolumeCurrent)
+def volume_current(request: Request, auth: UserAuth,
+                   tz: str | None = Query(None, description="UTC (default) or an IANA zone, for the period edges"),
+                   account_id: str | None = Query(None, description="a PO account id, or 'all' for the total")
+                   ) -> VolumeCurrent:
+    """Traded so far today, this ISO week (Monday first) and this month, counted like /volume, for the Live page
+    cards; scoped like /volume. Reads only this month's (or week's) rows and caches the result 60 s per (accounts,
+    zone, day), then serves it stale while it refreshes, so a polling page costs one small computation a minute."""
+    zone = _tz(tz)
+    scope, ts = targets(request, auth, account_id)
+    cache, _ = _state(request.app)
+    app = request.app
+    starts = vol.period_starts(clock.now().timestamp(), zone)
+
+    def make() -> dict:
+        now = clock.now().timestamp()
+        since = min(vol.period_starts(now, zone).values())
+        parts, unavailable, as_of = _gather(app, ts, scope == "account", since=since)
+        out = vol.current([(t.account_id, rows) for t, rows in parts], now, tz=zone)
+        kind = parts[0][0].kind if scope == "account" and parts else None
+        return {**out, "unavailable": unavailable, "data_as_of": as_of, "generated_at": now,
+                "unit": "T" if kind == "tournament" else "$"}
+
+    key = ("volume-current", scope, tuple((t.account_id, t.path) for t in ts), zone, starts["day"])
+    out = cache.get_or_make(key, make, stale_ok=True)
+    return VolumeCurrent(**out, scope=scope, account_id=ts[0].account_id if scope == "account" else None, tz=zone)
 
 
 @router.get("/claims", response_model=Claims)

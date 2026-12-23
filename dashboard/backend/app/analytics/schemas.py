@@ -230,3 +230,28 @@ class Volume(BaseModel):
     offset: int
     data_as_of: float | None = None
     unit: str = "$"
+
+
+class VolumeSoFar(BaseModel):
+    """What was traded since the start of the current day, ISO week or month (`key` names it, `start` is UTC)."""
+    period: str
+    key: str
+    start: float
+    volume: float
+    orders: int
+    ladders: int
+    pnl: float
+    return_pct: float | None
+
+
+class VolumeCurrent(BaseModel):
+    scope: str
+    account_id: int | None
+    unavailable: list[int] = []
+    tz: str
+    generated_at: float
+    data_as_of: float | None = None
+    unit: str = "$"
+    day: VolumeSoFar
+    week: VolumeSoFar
+    month: VolumeSoFar

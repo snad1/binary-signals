@@ -7,16 +7,22 @@ midnight. A ladder that never placed an order (cancelled or skipped before its f
 counts for the channel that opened it, so the channel rows add up to the total. Return on volume = P&L / volume.
 """
 import collections
-from datetime import UTC, datetime
+import sqlite3
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from ..summary import FINISHED, STOPPED, ladder_time
+from ..snapshot import ro_uri
+from ..summary import FINISHED, STOPPED, filter_range, ladder_time
 
 PERIODS = ("day", "week", "month")
 GROUPS = ("total", "channel", "account")
 NOT_PLACED = ("failed",)
 COLUMNS = ("period", "group", "key", "label", "volume", "orders", "ladders", "won", "full_loss", "stopped", "pnl",
            "return_pct", "avg_ladder_volume", "max_ladder_volume", "biggest_stake", "deepest_level")
+
+
+def _zone(tz: str | None) -> ZoneInfo | None:
+    return None if not tz or tz.upper() == "UTC" else ZoneInfo(tz)
 
 
 def period_key(t: float, zone: ZoneInfo | None, period: str) -> str:
@@ -72,7 +78,7 @@ def volume(parts: list[tuple[int, tuple[list, list, list]]], start: float | None
     pass over the ladders and one over the orders per account."""
     if period not in PERIODS or group not in GROUPS:
         raise ValueError("unknown period or group")
-    zone = None if not tz or tz.upper() == "UTC" else ZoneInfo(tz)
+    zone = _zone(tz)
     labels = labels or {}
     cells: dict[tuple[str, str], dict] = {}
     names: dict[str, str] = {}
@@ -125,3 +131,47 @@ def volume(parts: list[tuple[int, tuple[list, list, list]]], start: float | None
     rows = [_out(acc, period=pk, group=group, key=key, label=names[key]) for (pk, key), acc in ordered]
     return {"rows": rows, "totals": _out(total, period="all", group=group, key="", label="Total"),
             "periods": len({pk for pk, _ in cells})}
+
+
+def period_starts(now: float, tz: str = "UTC") -> dict[str, float]:
+    """UTC epoch of midnight starting today, this ISO week (Monday) and this month, on the zone's wall clock."""
+    zone = _zone(tz) or UTC
+    d = datetime.fromtimestamp(now, zone).date()
+    monday = d - timedelta(days=d.weekday())
+
+    def midnight(day) -> float:
+        return datetime(day.year, day.month, day.day, tzinfo=zone).timestamp()
+    return {"day": midnight(d), "week": midnight(monday), "month": midnight(d.replace(day=1))}
+
+
+# every time ladder_time can pick is at most the largest of the three, so this keeps a superset that current() cuts
+_RECENT = "MAX(COALESCE(aligned_entry_utc, 0), COALESCE(created_utc, 0), COALESCE(seen_utc, 0)) >= ?"
+
+
+def load_recent(path: str, since: float) -> tuple[list, list, list]:
+    """(ladders, orders, []) of a po_demo.db copy, only ladders that may have started at or after `since` and their
+    orders: the cards need this month, so a polling page never reloads the whole history."""
+    con = sqlite3.connect(ro_uri(path), uri=True, timeout=10)
+    con.row_factory = sqlite3.Row
+    try:
+        lad = [dict(r) for r in con.execute(f"SELECT * FROM ladders WHERE {_RECENT} ORDER BY id", (since,))]
+        ords = [dict(r) for r in con.execute(
+            f"SELECT * FROM orders WHERE ladder_id IN (SELECT id FROM ladders WHERE {_RECENT}) ORDER BY id", (since,))]
+    finally:
+        con.close()
+    return lad, ords, []
+
+
+def current(parts: list[tuple[int, tuple[list, list, list]]], now: float, tz: str = "UTC") -> dict:
+    """Volume, orders, ladders and P&L traded so far today, this ISO week and this month (Live page cards), each
+    the totals `volume()` gives for [period start, open end). The rows are cut once to the earliest start, so the
+    three passes only see this month's or this week's ladders."""
+    starts = period_starts(now, tz)
+    earliest = min(starts.values())
+    recent = [(aid, filter_range(lad, ords, [], earliest, None)) for aid, (lad, ords, _sigs) in parts]
+    out = {}
+    for period, start in starts.items():
+        t = volume(recent, start, None, tz=tz, period=period)["totals"]
+        out[period] = {"period": period, "key": period_key(now, _zone(tz), period), "start": start,
+                       **{k: t[k] for k in ("volume", "orders", "ladders", "pnl", "return_pct")}}
+    return out

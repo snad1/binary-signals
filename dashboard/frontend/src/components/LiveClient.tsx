@@ -22,6 +22,7 @@ import { nextBefore, pagedUrl } from "@/lib/paging";
 
 import { useMe } from "./AuthGate";
 import { ConfirmDialog } from "./controls";
+import { TradedCards } from "./TradedCards";
 import { Alert, Button, Panel, StatCard, Tag } from "./ui";
 
 /** How often the page asks for new data; the backend copies the bot database at most every 10 s too. */
@@ -638,11 +639,12 @@ export function LiveClient() {
   const accs = accounts.data ?? [];
   const picked = accs.find((a) => a.account_id === pickedId) ?? accs[0] ?? null;
   const pickedKey = picked ? picked.account_id : null;
+  const canShow = Boolean(me.data) && accounts.isSuccess && (picked !== null || isOwner);
   const live = useQuery({
     queryKey: ["live", pickedKey],
     queryFn: ({ signal }) => getJson<Live>(liveUrl(pickedKey), signal),
     refetchInterval: POLL_MS,
-    enabled: Boolean(me.data) && accounts.isSuccess && (picked !== null || isOwner),
+    enabled: canShow,
   });
 
   if (!me.data) return <p className="rounded-md border border-border-subtle bg-surface p-4 text-p1 text-muted">Loading the live view</p>;
@@ -656,6 +658,7 @@ export function LiveClient() {
 
   return (
     <div className="flex flex-col gap-5">
+      {canShow ? <TradedCards accountId={pickedKey} label={picked?.label ?? null} enabled={canShow} /> : null}
       {accs.length ? <BotRows accounts={accs} picked={pickedKey} onPick={setPickedId} nowMs={now} showUser={isOwner} /> : null}
       <div className="flex flex-wrap items-center gap-3 text-p1 text-muted">
         {picked ? (
