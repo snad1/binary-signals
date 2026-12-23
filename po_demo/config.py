@@ -92,7 +92,10 @@ class Settings:
     ready_timeout_s: float = 45.0
     open_timeout_s: float = 20.0
     close_grace_s: float = 120.0
-    exptime_retries: int = 3       # resend after an IncorrectExpTime rejection (nothing was opened)
+    # Resend after an IncorrectExpTime rejection (nothing was opened). PO refuses orders for at least 14 s after
+    # its 22:00 UTC rollover (13 rejections between 30 Nov and 18 Dec, sent 22:00:00 to 22:00:14), so keep trying
+    # for about a minute: 20 x 3 s.
+    exptime_retries: int = 20
     exptime_retry_s: float = 3.0
     urls: tuple = DEMO_URLS
     # Epic 8: "file" (default) = everything from config.json exactly as before; "dashboard" = channels, money
