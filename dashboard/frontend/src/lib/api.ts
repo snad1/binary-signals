@@ -808,6 +808,32 @@ export interface Volume {
   unit: string;
 }
 
+/** What was traded since the start of the current day, ISO week or month (`start` in UTC epoch seconds). */
+export interface VolumeSoFar {
+  period: VolumePeriod;
+  key: string;
+  start: number;
+  volume: number;
+  orders: number;
+  ladders: number;
+  pnl: number;
+  return_pct: number | null;
+}
+
+/** /api/analytics/volume/current: the Live page's traded today / this week / this month cards. */
+export interface VolumeCurrent {
+  scope: "account" | "all";
+  account_id: number | null;
+  unavailable: number[];
+  tz: string;
+  generated_at: number;
+  data_as_of: number | null;
+  unit: string;
+  day: VolumeSoFar;
+  week: VolumeSoFar;
+  month: VolumeSoFar;
+}
+
 /** /api/analytics/claims: the channels' own claimed results (paper, unverified). */
 export interface Claims {
   range: { start: number | null; end: number | null };

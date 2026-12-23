@@ -1,12 +1,13 @@
 "use client";
 
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import type { Volume, VolumeGroup, VolumePeriod, VolumeRow } from "@/lib/api";
 import { getJson } from "@/lib/api";
 import { level, money as fmtMoney, pct, signedMoney as fmtSigned } from "@/lib/format";
 import { pageLabel } from "@/lib/paging";
+import { TRADED_ANCHOR } from "@/lib/volumeLink";
 
 import { Button, Panel } from "./ui";
 
@@ -65,14 +66,21 @@ export function VolumePanel({
   rangeKey,
   allAccounts,
   tz,
+  initialPeriod = "day",
 }: {
   apiBase: () => string;
   csvBase: string;
   rangeKey: string;
   allAccounts: boolean;
   tz: string;
+  initialPeriod?: VolumePeriod;
 }) {
-  const [period, setPeriod] = useState<VolumePeriod>("day");
+  const [period, setPeriod] = useState<VolumePeriod>(initialPeriod);
+  const anchor = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // the panel mounts after the account list loads, too late for the browser's own jump to the Live page's link
+    if (window.location.hash === `#${TRADED_ANCHOR}`) anchor.current?.scrollIntoView?.({ block: "start" });
+  }, []);
   const [groupPick, setGroup] = useState<VolumeGroup>("total");
   const [page, setPage] = useState({ key: "", offset: 0 });
   const group: VolumeGroup = groupPick === "account" && !allAccounts ? "total" : groupPick;
@@ -92,6 +100,7 @@ export function VolumePanel({
   const groupLabel = group === "channel" ? "Channel" : group === "account" ? "Account" : null;
 
   return (
+    <div id={TRADED_ANCHOR} ref={anchor} className="scroll-mt-4">
     <Panel
       title={`Traded volume (${tz})`}
       actions={
@@ -189,5 +198,6 @@ export function VolumePanel({
         </div>
       ) : null}
     </Panel>
+    </div>
   );
 }

@@ -7,6 +7,7 @@ import type { Analytics, AnalyticsReverse, AssetRow, Claims, ClaimsChannel, Feat
 import { ApiError, getJson } from "@/lib/api";
 import { dateTime, level, money as fmtMoney, pct, signedMoney as fmtSigned } from "@/lib/format";
 import { browserTimeZone, offsetLabel, presetRange, rangeQuery, type UtcRange } from "@/lib/range";
+import { parseVolumeLink } from "@/lib/volumeLink";
 
 import { useMe } from "./AuthGate";
 import { BalanceChart, Bars, HBars, RateBars } from "./charts";
@@ -18,6 +19,7 @@ import { VolumePanel } from "./VolumePanel";
 const noop = () => () => {};
 export const NO_ACCOUNTS = "Add a Pocket Option account to see its bot figures here.";
 export type AccountChoice = number | "all" | null;
+type RangePick = Omit<RangeState, "tz"> & { tz: string | null };
 
 const th = "px-3 py-2 text-left text-p2 font-semibold uppercase tracking-wide text-muted";
 const td = "px-3 py-2 text-p1";
@@ -51,13 +53,12 @@ export function AnalyticsClient() {
   const me = useMe();
   const isOwner = me.data?.role === "owner";
   const localTz = useSyncExternalStore(noop, browserTimeZone, () => "UTC");
-  const [range, setRange] = useState<Omit<RangeState, "tz"> & { tz: string | null }>({
-    preset: "7d",
-    tz: "UTC",
-    customFrom: "",
-    customTo: "",
-  });
-  const [account, setAccount] = useState<AccountChoice>(null);
+  const link = parseVolumeLink(useSyncExternalStore(noop, () => window.location.search, () => ""));
+  // a link from the Live page's traded cards opens on that period's range (UTC, like the cards) and account
+  const [rangePick, setRange] = useState<RangePick | null>(null);
+  const range: RangePick = rangePick ?? { preset: link?.from ? "custom" : "7d", tz: "UTC", customFrom: link?.from ?? "", customTo: "" };
+  const [accountPick, setAccount] = useState<AccountChoice | undefined>(undefined);
+  const account = accountPick === undefined ? (link?.account ?? null) : accountPick;
   const tz = range.tz ?? localTz;
 
   const accounts = useQuery({
@@ -152,6 +153,7 @@ export function AnalyticsClient() {
           rangeKey={JSON.stringify([chosen, range.preset, tz, range.customFrom, range.customTo])}
           allAccounts={chosen === "all"}
           tz={tz}
+          initialPeriod={link?.period}
         />
       ) : null}
       {claims.data ? <ClaimsView data={claims.data} /> : null}

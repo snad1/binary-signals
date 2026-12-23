@@ -211,6 +211,26 @@ describe("AnalyticsClient", () => {
     const from = Date.parse("2027-01-15T07:30:00Z") / 1000;
     await waitFor(() => expect(urls.some((u) => u.includes(`from=${from}&to=${from + 86400}`))).toBe(true), WAIT);
   });
+
+  it("a link from the Live page's traded cards opens that period, range and account at the volume panel", async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    window.history.pushState({}, "", "/analytics?volume=week&from=1800000000&account=8#traded-volume");
+    try {
+      const urls = setup("user", [account(7, "Alice one"), account(8, "Alice two")]);
+      await screen.findByRole("table", { name: "Traded volume" }, WAIT);
+      expect((screen.getByLabelText("Volume period") as HTMLSelectElement).value).toBe("week");
+      expect((screen.getByLabelText("Account") as HTMLSelectElement).value).toBe("8");
+      expect((screen.getByLabelText("From") as HTMLInputElement).value).toBe("2027-01-15T08:00");
+      const vol = urls.filter((u) => u.startsWith("/api/analytics/volume?"));
+      expect(vol.every((u) => u.includes("from=1800000000&account_id=8") && u.includes("period=week"))).toBe(true);
+      expect(scroll).toHaveBeenCalled();
+      fireEvent.change(screen.getByLabelText("Account"), { target: { value: "7" } });
+      await waitFor(() => expect(urls.some((u) => u.startsWith("/api/analytics/volume?") && u.includes("account_id=7"))).toBe(true), WAIT);
+    } finally {
+      window.history.pushState({}, "", "/");
+    }
+  });
 });
 
 describe("FeatureTables", () => {

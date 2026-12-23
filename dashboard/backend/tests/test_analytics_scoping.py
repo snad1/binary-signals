@@ -82,3 +82,24 @@ def test_volume_is_scoped_like_the_page(auth_app, people):  # noqa: F811
     rows = list(csv.DictReader(io.StringIO(alice.get(
         "/api/analytics/export/volume.csv", params={"account_id": "all", "group": "account"}).text)))
     assert {r["key"] for r in rows[:-1]} == {str(a1), str(a2)} and rows[-1]["volume"] == "2.0"
+
+
+def test_traded_so_far_cards_are_scoped_like_the_live_page(auth_app, people):  # noqa: F811
+    from conftest import browser
+    url = "/api/analytics/volume/current"
+    assert browser(auth_app).get(url).status_code == 401
+    r = people["bob"][2].get(url)
+    assert r.status_code == 403 and r.json()["code"] == "no_accounts"
+    owner, alice, bob, legacy, a1, a2, b1 = _setup(auth_app, people)
+    mine = alice.get(url).json()
+    assert (mine["scope"], mine["account_id"]) == ("account", a1)
+    assert (mine["day"]["volume"], mine["week"]["orders"], mine["month"]["pnl"]) == (1.0, 1, 0.85)
+    both = alice.get(url, params={"account_id": "all"}).json()
+    assert both["scope"] == "all" and both["day"]["volume"] == 2.0 and both["month"]["pnl"] == 1.35
+    for acc in (legacy, b1):
+        r = alice.get(url, params={"account_id": acc})
+        assert r.status_code == 404 and r.json()["code"] == "not_found"
+    assert bob.get(url, params={"account_id": b1}).json()["day"]["pnl"] == 1.70
+    own = owner.get(url, params={"account_id": legacy}).json()["day"]["volume"]
+    assert own > 0 and owner.get(url).json()["day"]["volume"] == own
+    assert owner.get(url, params={"account_id": "all"}).json()["day"]["volume"] == round(own + 3.0, 2)

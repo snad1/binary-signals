@@ -169,6 +169,11 @@ function setup({ role = "owner", status = {}, stepUp = false, bot = null, extra 
       if (url === "/api/auth/me") return json(200, me(role));
       if (url === "/api/live" || url.startsWith("/api/live?")) return json(200, live(Date.now() / 1000, status));
       if (url === "/api/live/accounts") return json(200, accounts ?? [state, ...extra]);
+      if (url.startsWith("/api/analytics/volume/current")) {
+        const acc = new URL(url, "http://x").searchParams.get("account_id");
+        const p = (period: string, volume: number) => ({ period, key: period, start: 1_797_984_000, volume, orders: 5, ladders: 3, pnl: 1.7, return_pct: 0.1 });
+        return json(200, { scope: "account", account_id: Number(acc), unavailable: [], tz: "UTC", generated_at: 0, data_as_of: 0, unit: "$", day: p("day", acc === "8" ? 2 : 12.34), week: p("week", 56.78), month: p("month", 901.23) });
+      }
       if (url === "/api/live/accounts/7/history" || url === "/api/live/accounts/8/history") return json(200, []);
       if (url === "/api/auth/step-up") {
         steppedUp = true;
@@ -267,9 +272,28 @@ describe("LiveClient", () => {
   });
 
   it("a user with no PO account sees a note and never loads bot data", async () => {
-    const { liveCalls } = setup({ role: "user", accounts: [] });
+    const { calls, liveCalls } = setup({ role: "user", accounts: [] });
     expect(await screen.findByText(/Add a Pocket Option account to see its bot here/)).toBeTruthy();
     expect(liveCalls()).toBe(0);
+    expect(calls.some((c) => c.url.startsWith("/api/analytics/volume/current"))).toBe(false);
+    expect(screen.queryByTestId("traded-day")).toBeNull();
+  });
+
+  it("puts the amounts traded today, this week and this month at the top, for the account shown", async () => {
+    const other = control({ account_id: 8, label: "Second demo", user_email: "bob@x.io" });
+    const { calls } = setup({ extra: [other] });
+    const day = await screen.findByTestId("traded-day");
+    expect(await within(day).findByText("$12.34")).toBeTruthy();
+    expect(within(day).getByText("+$1.70 P&L")).toBeTruthy();
+    expect(within(screen.getByTestId("traded-week")).getByText("$56.78")).toBeTruthy();
+    expect(within(screen.getByTestId("traded-month")).getByText("5 orders, 3 ladders")).toBeTruthy();
+    expect(day.getAttribute("href")).toBe("/analytics?volume=day&from=1797984000&account=7#traded-volume");
+    const bots = screen.getByRole("table", { name: "Bots" });
+    expect(day.compareDocumentPosition(bots) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+    expect(calls.some((c) => c.url === "/api/analytics/volume/current?account_id=7")).toBe(true);
+    fireEvent.click(within(within(bots).getByTestId("bot-row-8")).getByRole("button", { name: "Show" }));
+    expect(await within(screen.getByTestId("traded-day")).findByText("$2.00")).toBeTruthy();
+    expect(screen.getByTestId("traded-day").getAttribute("href")).toContain("account=8");
   });
 
   it("a user with their own account sees its row and its figures, without the owner's user column", async () => {
