@@ -5,9 +5,12 @@
 Every `supervisor_poll_s` it lists the accounts on the internal bot API (supervisor token: list accounts and get
 worker tokens, nothing else) and:
 - starts a worker for each switched-on DEMO account with a session, after getting that account's worker token;
-- refuses REAL accounts, accounts without a session, and a second account on a session that is already in use
+- refuses accounts without a session, and a second account on a session that is already in use
   (same fingerprint, also across accounts): Pocket Option allows one socket per session, so two workers on one
   session would knock each other off;
+- refuses REAL accounts unless real-money mode is on for the host (config.json `real_trading_enabled`) and the
+  account's owner opted in with 2FA; such an account gets the hard-limited real worker (real.py,
+  docs/REAL_TRADING.md), and switching the opt-in off drains it like a switched-off account;
 - tells a worker to stop when its account is switched off, deleted or gets a new session: no new ladders, running
   ladders finish, then the worker ends (a new session starts a new worker afterwards);
 - restarts a crashed worker after a back-off (5 s doubling to 5 min); a worker refused for its session (Pocket
@@ -30,6 +33,7 @@ import traceback
 from .client import AuthRefused
 from .dashboard import DashboardError, RealAccountRefused, SupervisorClient, Sync, read_token
 from .guard import GuardError, session_fingerprint
+from .real import RealOff, amain_real
 from .signals import SignalSource
 from .store import ForeignDatabase
 from .tournament import TournamentOff, amain_tournament
@@ -38,8 +42,9 @@ log = logging.getLogger("po_demo.supervisor")
 
 # a worker that ran this long before crashing starts its back-off from the beginning again
 STABLE_S = 600.0
-REFUSALS = (AuthRefused, GuardError, RealAccountRefused, ForeignDatabase, TournamentOff)
+REFUSALS = (AuthRefused, GuardError, RealAccountRefused, ForeignDatabase, TournamentOff, RealOff)
 TOURNAMENT = "tournament"
+REAL = "real"
 
 
 class SessionChanged(Exception):
@@ -143,8 +148,12 @@ class Supervisor:
             if r.get("kind") == TOURNAMENT:
                 out[aid] = self._plan_tournament(r)
                 continue
-            if r.get("kind") != "demo":
-                why = "REAL account: this demo bot refuses it"
+            if r.get("kind") == REAL:
+                why = self._real_refusal(r)
+                if why is None:
+                    fp = str(r["session_fingerprint"])
+            elif r.get("kind") != "demo":
+                why = "unknown account kind: this bot refuses it"
             elif not r.get("enabled"):
                 why = "switched off in the dashboard"
             elif uses_session_file(self.base, aid):
@@ -170,6 +179,21 @@ class Supervisor:
         if not r.get("enabled"):
             return None, "switched off in the dashboard"
         return f"{TOURNAMENT}:{aid}", None
+
+    def _real_refusal(self, r):
+        """Why a REAL account's worker must not run, or None (docs/REAL_TRADING.md). Off unless the host kill switch
+        is on, the account is switched on, its owner opted in with 2FA and it has its own session."""
+        if not self.base.real_trading_enabled:
+            return "REAL account: real trading is off on this host (config.json real_trading_enabled)"
+        if r["id"] == self.base.legacy_account_id:
+            return "REAL account: the legacy demo account can never be a real account"
+        if not r.get("enabled"):
+            return "REAL account: switched off in the dashboard"
+        if r.get("real_trading") is not True:
+            return "REAL account: real trading not opted in (dashboard, owner + 2FA)"
+        if not r.get("has_session") or not r.get("session_fingerprint"):
+            return "REAL account: no session in the dashboard"
+        return None
 
     async def tick(self):
         """One pass: list the accounts, drain what must stop, start what may run. DashboardError leaves every
@@ -233,12 +257,15 @@ class Supervisor:
         if self.kinds.get(w.account_id) == TOURNAMENT:
             clock = self.clock_for(w.account_id) if self.clock_for else None
             return await amain_tournament(self.base, s, token, worker=w, clock=clock.now if clock else time.time)
-        sync = Sync.from_settings(s, token=token)
-        del token
-        load = _read_file(s.secret_path) if uses_session_file(self.base, w.account_id) else sync.client.fetch_session
         src = self.source_for(s) if self.source_for else SignalSource(s.signals_db, s.channels)
         connect = self.connect_for(w.account_id) if self.connect_for else None
         clock = self.clock_for(w.account_id) if self.clock_for else None
+        if self.kinds.get(w.account_id) == REAL:
+            return await amain_real(self.base, s, token, w.fingerprint, worker=w, connect=connect, source=src,
+                                    clock=clock)
+        sync = Sync.from_settings(s, token=token)
+        del token
+        load = _read_file(s.secret_path) if uses_session_file(self.base, w.account_id) else sync.client.fetch_session
         return await amain_dashboard(s, connect=connect, source=src, sync=sync,
                                      session=_session_loader(load, w.fingerprint, sync), worker=w, clock=clock)
 

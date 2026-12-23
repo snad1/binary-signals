@@ -172,6 +172,17 @@ class TournamentInfo(BaseModel):
     max_stake: float
 
 
+class RealInfo(BaseModel):
+    """A REAL account's opt-in (dashboard) and the real worker's newest report (None until it has reported)."""
+    opted_in: bool
+    opt_in_id: int
+    off_reason: str | None = None
+    verified: bool | None = None
+    today_pnl: float | None = None
+    refusal: str | None = None
+    reported_at: datetime | None = None
+
+
 class AccountControl(BaseModel):
     account_id: int
     label: str
@@ -193,6 +204,8 @@ class AccountControl(BaseModel):
     # tournament accounts: their tournament, and the unit money is shown in ("T" tournament units, else "$")
     tournament: TournamentInfo | None = None
     unit: str = "$"
+    # REAL accounts: the real-money opt-in and the real worker's newest report
+    real: RealInfo | None = None
 
 
 class ControlIn(BaseModel):

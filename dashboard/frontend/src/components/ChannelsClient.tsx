@@ -684,7 +684,7 @@ export function ChannelsClient() {
                               void act(`/api/channels/${c.id}/accounts/${a.id}`, { method: "PUT", body: { enabled: !on } }, [TRADING_KEY])
                             }
                           />
-                          {on && isOwner && a.kind === "demo" ? (
+                          {on && isOwner && a.kind !== "tournament" ? (
                             <div className="mt-2 flex items-center gap-2 text-p2 text-muted">
                               <Switch
                                 on={reversed}

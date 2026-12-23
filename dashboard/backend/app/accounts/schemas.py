@@ -90,6 +90,20 @@ class LastTest(BaseModel):
     error: str | None
 
 
+class RealOut(BaseModel):
+    """A REAL account's real-money opt-in (docs/REAL_TRADING.md)."""
+    enabled: bool
+    opt_in_id: int
+    opted_in_at: datetime | None = None
+    off_at: datetime | None = None
+    off_reason: str | None = None
+
+
+class RealOnIn(BaseModel):
+    # the account label typed again
+    confirm: str = Field(max_length=200)
+
+
 class AccountOut(BaseModel):
     id: int
     user_id: int
@@ -104,6 +118,7 @@ class AccountOut(BaseModel):
     created_at: datetime
     last_test: LastTest | None
     tournament: TournamentOut | None = None
+    real: RealOut | None = None
 
 
 class AccountsMetaOut(BaseModel):

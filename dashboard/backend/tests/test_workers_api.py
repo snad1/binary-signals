@@ -105,7 +105,7 @@ def test_supervisor_lists_accounts_with_fingerprints_only(auth_app, people, inte
     assert r.status_code == 200
     rows = {x["id"]: x for x in r.json()["accounts"]}
     assert rows[a] == {"id": a, "kind": "demo", "enabled": True, "has_session": True,
-                       "session_fingerprint": frames.fingerprint(DEMO_FRAME)}
+                       "session_fingerprint": frames.fingerprint(DEMO_FRAME), "real_trading": False}
     assert (rows[b]["enabled"], rows[r_]["kind"], rows[n]["has_session"], rows[n]["session_fingerprint"]) == \
         (False, "real", False, None)
     assert not any(s in r.text for s in SECRETS) and "Snad demo" not in r.text and "alice@x.io" not in r.text

@@ -14,6 +14,7 @@ from sqlalchemy import case, select
 from sqlalchemy.orm import Session, aliased
 
 from .. import clock
+from ..accounts import real
 from ..auth.core import AuthError, audit
 from ..auth.deps import DB, Auth, ClientInfo, UserAuth, check_recent_2fa, owned
 from ..botapi.inuse import duplicates
@@ -33,6 +34,7 @@ from .schemas import (
     LadderControlIn,
     LadderControlState,
     LiveOut,
+    RealInfo,
     TournamentInfo,
 )
 
@@ -90,7 +92,7 @@ def live(request: Request, auth: UserAuth,
         with maker() as db:
             acc = db.get(PoAccount, target.account_id)
             depth = (money_store.current_values(money_store.latest(db, acc.id))["max_level"]
-                     if acc is not None and acc.kind == "tournament" else st.BOT_MAX_LEVEL)
+                     if acc is not None and acc.kind in ("tournament", real.KIND) else st.BOT_MAX_LEVEL)
             body = st.build(po_path, sig_path, st.halted(target.path), stale_s, now=now,
                             copied=copied_chats(db, target.account_id), max_level=depth)
             body = _with_controls(db, target.account_id, body)
@@ -136,6 +138,22 @@ def _tournament(db: Session, a: PoAccount) -> TournamentInfo | None:
     return TournamentInfo(name=row.name, ref=row.ref, start_balance=row.start_balance, max_stake=row.max_stake)
 
 
+def _real(db: Session, a: PoAccount) -> RealInfo | None:
+    """The opt-in from the dashboard, with the real worker's newest report (verified, refusal, today's P&L)."""
+    if a.kind != real.KIND:
+        return None
+    r = real.row(db, a)
+    out = RealInfo(opted_in=real.is_on(db, a), opt_in_id=r.opt_in_id if r else 0,
+                   off_reason=r.off_reason if r else None)
+    st_row = db.get(BotStatus, a.id)
+    rep = st_row.real if st_row is not None and isinstance(st_row.real, dict) else None
+    if rep is not None:
+        for k in ("verified", "today_pnl", "refusal"):
+            setattr(out, k, rep.get(k))
+        out.reported_at = st_row.received_at
+    return out
+
+
 def _out(db: Session, a: PoAccount, email: str, dups: dict[int, int] | None = None,
          has_data: bool | None = None) -> AccountControl:
     row = controls.latest(db, a.id)
@@ -147,7 +165,8 @@ def _out(db: Session, a: PoAccount, email: str, dups: dict[int, int] | None = No
         version=row.version if row else 0, state=ControlState(**controls.state(row)),
         updated_at=row.created_at if row else None, updated_by=_email(db, row.created_by) if row else None,
         applied_at=row.applied_at if row else None, bot=_bot_link(db, a), duplicate_of=dups.get(a.id),
-        has_data=has_data, tournament=_tournament(db, a), unit="T" if a.kind == "tournament" else "$")
+        has_data=has_data, tournament=_tournament(db, a), unit="T" if a.kind == "tournament" else "$",
+        real=_real(db, a))
 
 
 def _load(db: Session, auth: Auth, account_id: int, lock: bool = False) -> tuple[PoAccount, str]:

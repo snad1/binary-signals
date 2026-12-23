@@ -222,6 +222,15 @@ export interface Tournament {
   updated_at?: string;
 }
 
+/** A REAL account's real-money opt-in as /api/po-accounts returns it (docs/REAL_TRADING.md). */
+export interface RealOptIn {
+  enabled: boolean;
+  opt_in_id: number;
+  opted_in_at?: string | null;
+  off_at?: string | null;
+  off_reason?: string | null;
+}
+
 /** A Pocket Option account as the API returns it: metadata only, never the session frame. */
 export interface PoAccount {
   id: number;
@@ -243,6 +252,7 @@ export interface PoAccount {
     error: string | null;
   } | null;
   tournament?: Tournament | null;
+  real?: RealOptIn | null;
 }
 
 export interface PoAccountsMeta {
@@ -587,7 +597,7 @@ export interface BotLink {
   daily_loss_stop?: number | null;
   daily_profit_target?: number | null;
   /** Tournament workers: "dry" (replays a demo account, never trades) or "live", and the guard's reason if tripped. */
-  mode?: "dry" | "live" | null;
+  mode?: "dry" | "live" | "real" | null;
   tournament_guard?: string | null;
 }
 
@@ -613,6 +623,19 @@ export interface AccountControl {
   /** Tournament accounts: their tournament, and the money unit ("T" tournament units, "$" otherwise). */
   tournament?: Omit<Tournament, "updated_at"> | null;
   unit?: string;
+  /** REAL accounts: the real-money opt-in and the real worker's newest report. */
+  real?: RealInfo | null;
+}
+
+/** A REAL account on the Live page: the opt-in and the real worker's newest report. */
+export interface RealInfo {
+  opted_in: boolean;
+  opt_in_id: number;
+  off_reason?: string | null;
+  verified?: boolean | null;
+  today_pnl?: number | null;
+  refusal?: string | null;
+  reported_at?: string | null;
 }
 
 export interface ControlVersion {

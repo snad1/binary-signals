@@ -66,9 +66,16 @@ def telegram_route(db: Session, client: TelegramClient | None, p: AlertUser | No
 
 
 def add_alert(db: Session, client: TelegramClient | None, user_id: int, account_id: int | None, rule: str | None,
-              key: str | None, kind: str, title: str, body: str, link: str, now: datetime) -> Alert:
-    """Records one alert for the user and decides its Telegram route (sending happens after the commit)."""
-    route = telegram_route(db, client, db.get(AlertUser, user_id), now)
+              key: str | None, kind: str, title: str, body: str, link: str, now: datetime,
+              force: bool = False) -> Alert:
+    """Records one alert for the user and decides its Telegram route (sending happens after the commit). `force`
+    (real-money alerts): sent whenever the user has a linked chat, whatever the quiet hours and hourly cap, and also
+    from a process without a Telegram client (the backend's delivery round sends it)."""
+    p = db.get(AlertUser, user_id)
+    if force:
+        route = "pending" if p is not None and p.telegram_chat_id is not None else "not_linked"
+    else:
+        route = telegram_route(db, client, p, now)
     a = Alert(user_id=user_id, account_id=account_id, rule=rule, key=key, kind=kind, title=title[:200], body=body,
               link=link[:300], telegram=route, created_at=now)
     db.add(a)
@@ -81,9 +88,14 @@ def message_text(a: Alert) -> str:
 
 
 def deliver(maker: sessionmaker, client: TelegramClient | None, now: datetime) -> dict[str, int]:
-    """Sends every pending Telegram copy (those older than PENDING_MAX_AGE, left by a crash, are marked failed)."""
+    """Sends every pending Telegram copy (those older than PENDING_MAX_AGE, left by a crash, are marked failed).
+    Without a Telegram client the pending ones (queued by the bot API, which has none) are marked off."""
     out = {"sent": 0, "failed": 0}
     if client is None:
+        with maker() as db:
+            for a in db.scalars(select(Alert).where(Alert.telegram == "pending")):
+                a.telegram = "off"
+            db.commit()
         return out
     with maker() as db:
         ids = db.scalars(select(Alert.id).where(Alert.telegram == "pending").order_by(Alert.id)).all()
@@ -163,7 +175,8 @@ class Evaluator:
                 applied_version=row.applied_version,
                 mismatch_since=row.mismatch_since.timestamp() if row.mismatch_since else None,
                 daily_stop=row.daily_stop, daily_pnl=row.daily_pnl, mode=row.mode,
-                tournament_guard=row.tournament_guard)
+                tournament_guard=row.tournament_guard,
+                real_verified=bool(isinstance(row.real, dict) and row.real.get("verified") is True))
             f.latest_version = build_config(db, a)["version"]
         return f
 

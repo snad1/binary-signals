@@ -6,6 +6,7 @@ rows, so a mixed-up data dir can never show or settle one account's trades as an
 the column is migrated once at open, in one transaction: existing rows become the opening account's (on the live
 bot that is account 1), and opening it again changes nothing.
 """
+import json
 import os
 import sqlite3
 import time
@@ -31,6 +32,9 @@ CREATE TABLE IF NOT EXISTS orders(
 CREATE INDEX IF NOT EXISTS ix_orders_status ON orders(status);
 CREATE INDEX IF NOT EXISTS ix_ladders_key ON ladders(asset, direction, channel_entry_utc);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v TEXT);
+CREATE TABLE IF NOT EXISTS real_events(
+  id INTEGER PRIMARY KEY AUTOINCREMENT, key TEXT NOT NULL UNIQUE, kind TEXT NOT NULL, body TEXT NOT NULL,
+  created_utc REAL NOT NULL, sent_utc REAL);
 """
 
 OPEN_ORDER_STATES = ("sending", "open", "unconfirmed")
@@ -175,6 +179,21 @@ class Store:
     def unsettled_orders(self):
         q = ",".join("?" * len(OPEN_ORDER_STATES))
         return self.db.execute(f"SELECT * FROM orders WHERE status IN ({q}) ORDER BY id", OPEN_ORDER_STATES).fetchall()
+
+    # real-money events: the outbox the real worker's sync loop posts to the dashboard's alerts (empty elsewhere)
+    def add_real_event(self, key, kind, body, now):
+        """Queue one event once (the key de-duplicates). True when it was new."""
+        cur = self.db.execute("INSERT OR IGNORE INTO real_events(key, kind, body, created_utc) VALUES(?,?,?,?)",
+                              (key, kind, json.dumps(body, sort_keys=True), now))
+        self.db.commit()
+        return cur.rowcount == 1
+
+    def unsent_real_events(self, limit=50):
+        return self.db.execute("SELECT * FROM real_events WHERE sent_utc IS NULL ORDER BY id LIMIT ?",
+                               (limit,)).fetchall()
+
+    def real_event_sent(self, eid, now):
+        self._upd("real_events", "id", eid, sent_utc=now)
 
     # meta
     def meta(self, k, v=None):

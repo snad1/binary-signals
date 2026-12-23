@@ -6,7 +6,8 @@ Safety rules kept here:
   check the dashboard saves with); anything else keeps the last good config.
 - The last good config is cached in the bot's own data dir (written atomically) and used when the dashboard is
   unreachable; with no cache the bot runs on config.json, exactly like file mode.
-- A REAL-kind account is refused: this bot is demo only, and the demo lock in guard.py is never switched off.
+- A REAL-kind account is refused by the demo and tournament parsers: those bots are demo only, and the demo lock in
+  guard.py is never switched off. Only the real-money worker (real.py) parses a REAL account, with parse_real_config.
 - The token is read from a file, sent only as a bearer header to the configured URL (no proxies, no redirects) and
   never logged. Plain http is accepted for loopback hosts only.
 """
@@ -16,6 +17,7 @@ import logging
 import os
 import re
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from dataclasses import dataclass, field
@@ -75,6 +77,8 @@ class RemoteConfig:
     tournament: dict | None = None
     # bare chat ids (a subset of `channels`) whose signals the bot trades in the opposite direction
     reversed_channels: frozenset = frozenset()
+    # real accounts only: {enabled, opt_in_id}, the owner's opt-in
+    real: dict | None = None
 
 
 def _is_int(v):
@@ -96,6 +100,20 @@ def parse_tournament_config(payload, account_id):
     """The tournament worker's parser: the same checks for a `tournament` account, plus its tournament block and
     the tournament money rules (cost cap on and within the start balance, base within the max stake)."""
     return _parse(payload, account_id, "tournament")
+
+
+def parse_real_config(payload, account_id):
+    """The real-money worker's parser (docs/REAL_TRADING.md): the same checks for a `real` account, plus its `real`
+    block (the owner's opt-in switch and the opt-in id). A missing or malformed block is InvalidConfig: the worker then
+    places no real order. Money settings, channels and Reverse are taken as they are, like on a demo account."""
+    return _parse(payload, account_id, "real")
+
+
+def _real_block(r):
+    if not isinstance(r, dict) or not isinstance(r.get("enabled"), bool) or not _is_int(r.get("opt_in_id")) \
+            or r["opt_in_id"] < 0:
+        raise InvalidConfig("real trading block missing or malformed")
+    return {"enabled": r["enabled"], "opt_in_id": r["opt_in_id"]}
 
 
 def _tournament_block(t):
@@ -121,7 +139,7 @@ def _parse(payload, account_id, want_kind):
     acc = payload.get("account")
     if not isinstance(acc, dict) or acc.get("id") != account_id:
         raise InvalidConfig(f"payload is not for account {account_id}")
-    if acc.get("kind") == "real":
+    if acc.get("kind") == "real" and want_kind != "real":
         raise RealAccountRefused(f"account {account_id} is a REAL account; this {want_kind} bot refuses it")
     if acc.get("kind") != want_kind:
         raise InvalidConfig(f"account kind is not {want_kind}")
@@ -134,6 +152,7 @@ def _parse(payload, account_id, want_kind):
     for k, v in chans.items():
         if not (isinstance(k, str) and _CHAT_RE.match(k) and isinstance(v, str) and 0 < len(v) <= 200):
             raise InvalidConfig("a channel entry is malformed")
+    real = _real_block(payload.get("real")) if want_kind == "real" else None
     reversed_channels = _reversed_channels(payload.get("reversed_channels"), chans)
     money = payload.get("money")
     if not isinstance(money, dict) or not _is_int(money.get("version")) or not isinstance(money.get("values"), dict):
@@ -165,7 +184,7 @@ def _parse(payload, account_id, want_kind):
                         ladders=ladders, ladder_version=ladder_version)
     return RemoteConfig(version=version, account_id=account_id, enabled=acc["enabled"], channels=dict(chans),
                         money=dict(values), money_version=money["version"], controls=controls, raw=payload,
-                        tournament=tournament, reversed_channels=reversed_channels)
+                        tournament=tournament, reversed_channels=reversed_channels, real=real)
 
 
 def _reversed_channels(rc, chans):
@@ -263,6 +282,14 @@ class DashboardClient:
     def post_status(self, body):
         data = json.dumps(body).encode()
         req = urllib.request.Request(self._url("status"), data=data, method="POST",
+                                     headers={"Content-Type": "application/json"})
+        self._call(req)
+
+    def post_real_event(self, body):
+        """One finished real ladder (level, total staked, P&L, today's P&L) for the dashboard's alerts. The
+        dashboard de-duplicates on the event key, so a resend after a lost reply is harmless."""
+        data = json.dumps(body).encode()
+        req = urllib.request.Request(self._url("real-events"), data=data, method="POST",
                                      headers={"Content-Type": "application/json"})
         self._call(req)
 
@@ -414,6 +441,9 @@ class Sync:
         self.etag = None
         self.last_error = None
         self.real_refused = False
+        # time.monotonic() of the last answer the dashboard gave (200 or 304): the real-money worker trades only
+        # while this is recent, so a switch-off in the dashboard always reaches it or stops it
+        self.last_ok = None
 
     @classmethod
     def from_settings(cls, settings, token=None, parser=None):
@@ -448,6 +478,7 @@ class Sync:
             return False
         if payload is None:
             self.source, self.last_error = "dashboard", None
+            self.last_ok = time.monotonic()
             return False
         try:
             rc = self.parser(payload, self.base.dashboard_account_id)
@@ -459,6 +490,7 @@ class Sync:
             self._failed(f"invalid config refused: {e}")
             return False
         self.real_refused = False
+        self.last_ok = time.monotonic()
         self.etag, self.last_error = etag or rc.version, None
         changed = self.current is None or rc.version != self.current.version
         self.current, self.source = rc, "dashboard"

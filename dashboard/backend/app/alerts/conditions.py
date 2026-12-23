@@ -33,6 +33,8 @@ class StatusFacts:
     daily_pnl: float | None
     mode: str | None = None
     tournament_guard: str | None = None
+    # real-money workers: the server said isDemo 0 on this connection
+    real_verified: bool = False
 
 
 @dataclass
@@ -126,11 +128,13 @@ def evaluate(f: Facts, rules: dict[str, Effective], now: float) -> Result:
 
     if "disconnected" in on and not (f.kind == "tournament" and s is not None and s.mode == "dry"):
         res.checked.add("disconnected")
-        if live is not None and not (live.connected and live.demo_verified):
+        verified = (live.real_verified if f.kind == "real" else live.demo_verified) if live is not None else False
+        if live is not None and not (live.connected and verified):
             mins = on["disconnected"]
             what = ("not connected to Pocket Option" if not live.connected
-                    else "connected, but the DEMO account is not verified")
-            add("disconnected", "link", "bot disconnected" if not live.connected else "demo not verified",
+                    else f"connected, but the {'REAL' if f.kind == 'real' else 'DEMO'} account is not verified")
+            add("disconnected", "link", "bot disconnected" if not live.connected
+                else ("real account not verified" if f.kind == "real" else "demo not verified"),
                 f"The bot reports it is {what}, for at least {mins:g} min. It places no orders until this is fixed.",
                 min_s=mins * 60)
 

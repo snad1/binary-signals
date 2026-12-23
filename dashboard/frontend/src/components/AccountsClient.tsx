@@ -10,6 +10,7 @@ import { ago, money, when } from "@/lib/format";
 
 import { useMe } from "./AuthGate";
 import { ConfirmDialog, Switch } from "./controls";
+import { RealOptInPanel } from "./RealMoney";
 import { Alert, Button, Field, Panel, Tag } from "./ui";
 
 const ACCOUNTS_KEY = ["po-accounts"];
@@ -236,7 +237,7 @@ function AddAccount({ meta, users, meId }: { meta: PoAccountsMeta; users: UserRo
 
 type Dialog = "test" | "enable-real" | "delete" | null;
 
-function AccountCard({ acc, meta }: { acc: PoAccount; meta: PoAccountsMeta }) {
+function AccountCard({ acc, meta, isOwner }: { acc: PoAccount; meta: PoAccountsMeta; isOwner: boolean }) {
   const qc = useQueryClient();
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -308,6 +309,7 @@ function AccountCard({ acc, meta }: { acc: PoAccount; meta: PoAccountsMeta }) {
       {acc.kind === "tournament" && acc.tournament ? (
         <TournamentInfo acc={acc} meta={meta} />
       ) : null}
+      {acc.kind === "real" && acc.real ? <RealOptInPanel acc={acc} isOwner={isOwner} /> : null}
       <dl className={`grid gap-x-6 gap-y-1 text-p2 sm:grid-cols-2 ${acc.kind === "tournament" ? "hidden" : ""}`}>
         <div>
           <dt className="inline text-muted">Session: </dt>
@@ -433,7 +435,7 @@ function AccountCard({ acc, meta }: { acc: PoAccount; meta: PoAccountsMeta }) {
         >
           {acc.kind === "tournament"
             ? "The tournament worker starts its dry run (it never sends an order in this version). You will also be asked for a 2FA code."
-            : "This account trades real money once the bot uses it. You will also be asked for a 2FA code."}
+            : "Switching the account on trades nothing by itself: real-money trading also needs the owner's opt-in below. You will also be asked for a 2FA code."}
         </ConfirmDialog>
       ) : null}
       {dialog === "delete" ? (
@@ -454,7 +456,7 @@ function AccountCard({ acc, meta }: { acc: PoAccount; meta: PoAccountsMeta }) {
   );
 }
 
-function AccountList({ accounts, meta, byUser }: { accounts: PoAccount[]; meta: PoAccountsMeta; byUser: boolean }) {
+function AccountList({ accounts, meta, byUser, isOwner }: { accounts: PoAccount[]; meta: PoAccountsMeta; byUser: boolean; isOwner: boolean }) {
   if (accounts.length === 0) return <p className="text-p1 text-muted">No accounts yet.</p>;
   const groups = new Map<string, PoAccount[]>();
   for (const a of accounts) {
@@ -468,7 +470,7 @@ function AccountList({ accounts, meta, byUser }: { accounts: PoAccount[]; meta: 
           {byUser ? <h3 className="text-p2 font-semibold uppercase tracking-wide text-muted">{email}</h3> : null}
           <ul className="flex flex-col gap-3">
             {list.map((a) => (
-              <AccountCard key={a.id} acc={a} meta={meta} />
+              <AccountCard key={a.id} acc={a} meta={meta} isOwner={isOwner} />
             ))}
           </ul>
         </section>
@@ -500,7 +502,7 @@ export function AccountsClient() {
   return (
     <div className="flex flex-col gap-4">
       <Panel title={isOwner ? "All accounts" : "Your accounts"}>
-        <AccountList accounts={accounts.data} meta={meta.data} byUser={isOwner} />
+        <AccountList accounts={accounts.data} meta={meta.data} byUser={isOwner} isOwner={isOwner} />
       </Panel>
       <AddAccount
         meta={meta.data}

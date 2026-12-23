@@ -169,6 +169,25 @@ class TournamentSettings(Base):
     updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
 
 
+class RealTrading(Base):
+    """A REAL account's real-money opt-in (migration 0014, docs/REAL_TRADING.md). No row = off. Only the owner
+    switches it, with step-up 2FA, and every switch is audited. The account then trades with its own Money page
+    settings, channels and Reverse, like a demo account. `opt_in_id` grows by one on every switch-on."""
+
+    __tablename__ = "real_trading"
+    __table_args__ = (CheckConstraint("opt_in_id >= 0", name="opt_in_id"),)
+
+    account_id: Mapped[int] = mapped_column(ForeignKey("po_accounts.id", ondelete="CASCADE"), primary_key=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    opt_in_id: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
+    opted_in_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    opted_in_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    off_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    off_reason: Mapped[str | None] = mapped_column(String(32))
+    updated_at: Mapped[datetime] = _now()
+    updated_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
 class Channel(Base):
     """A Telegram signal source, global for all users (Epic 4).
 
@@ -362,6 +381,8 @@ class BotStatus(Base):
     # tournament workers (migration 0012): "dry" or "live", and the tournament guard's reason when it tripped
     mode: Mapped[str | None] = mapped_column(String(8))
     tournament_guard: Mapped[str | None] = mapped_column(String(300))
+    # real-money workers (migration 0014): verified, opt-in, refusal, today's P&L
+    real: Mapped[dict | None] = mapped_column(JSONB)
 
 
 class SupervisorToken(Base):

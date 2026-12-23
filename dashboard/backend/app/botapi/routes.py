@@ -16,9 +16,18 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from sqlalchemy import select, update
 
 from .. import clock
+from ..accounts import real
 from ..auth.core import AuthError, audit
 from ..auth.deps import DB
-from ..models import BotControl, BotStatus, BotToken, LadderControl, PoAccount, SupervisorToken, WorkerToken
+from ..models import (
+    BotControl,
+    BotStatus,
+    BotToken,
+    LadderControl,
+    PoAccount,
+    SupervisorToken,
+    WorkerToken,
+)
 from . import tokens
 from .inuse import session_in_use
 from .payload import build_config
@@ -49,6 +58,25 @@ def bot_auth(request: Request, account_id: int, db: DB) -> PoAccount:
 BotAccount = Annotated[PoAccount, Depends(bot_auth)]
 
 
+class RealStatusIn(BaseModel):
+    """The real-money worker's report (po_demo/real.py status_body). Unknown keys are ignored."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    verified: bool = False
+    opted_in: bool = False
+    opt_in_id: int | None = Field(None, ge=0)
+    refusal: str | None = Field(None, max_length=300)
+    today_pnl: float | None = None
+
+    @field_validator("today_pnl")
+    @classmethod
+    def _finite(cls, v: float | None) -> float | None:
+        if v is not None and not math.isfinite(v):
+            raise ValueError("must be a finite number")
+        return v
+
+
 class StatusIn(BaseModel):
     """What the bot reports. Unknown keys are ignored so a newer bot can report more."""
 
@@ -73,8 +101,10 @@ class StatusIn(BaseModel):
     daily_pnl: float | None = None
     daily_stop: Literal["loss_stop", "profit_target"] | None = None
     # tournament workers only
-    mode: Literal["dry", "live"] | None = None
+    mode: Literal["dry", "live", "real"] | None = None
     tournament_guard: str | None = Field(None, max_length=300)
+    # real-money workers only
+    real: RealStatusIn | None = None
 
     @field_validator("heartbeat_utc", "balance", "daily_pnl")
     @classmethod
@@ -117,6 +147,8 @@ def status(account_id: int, body: StatusIn, account: BotAccount, db: DB) -> Stat
     mismatch_since = None if in_sync else (row.mismatch_since or previous or now)
     for k, v in body.model_dump(exclude={"applied_ladder_control_version"}).items():
         setattr(row, k, v)
+    if account.kind != "real":
+        row.real = None
     row.received_at, row.mismatch_since = now, mismatch_since
     if body.applied_control_version:
         db.execute(update(BotControl).where(BotControl.account_id == account.id,
@@ -136,15 +168,19 @@ NO_STORE = {"Cache-Control": "no-store", "Pragma": "no-cache"}
 @router.get("/accounts/{account_id}/session")
 def session(account_id: int, request: Request, account: BotAccount, db: DB) -> Response:
     """The account's session frame, decrypted for its own bot or worker token only (Epic 8 phase B). Refused for a
-    REAL account, a switched-off one, one without a session, and while another account's bot is connected on the
-    same session (one socket per session). Never cached (no-store), never logged; every hand-out is audited
-    (without the frame)."""
+    REAL account unless its owner opted in to real trading (docs/REAL_TRADING.md), for a switched-off account, one
+    without a session, and while another account's bot is connected on the same session (one socket per session).
+    Never cached (no-store), never logged; every hand-out is audited (without the frame)."""
     box = request.app.state.po_box
     if box is None:
         raise AuthError(503, "session_unavailable", "The bot API cannot decrypt sessions: DASHBOARD_SECRET_KEY is "
                                                     "not set for it.")
-    if account.kind != "demo":
-        raise AuthError(403, "real_refused", "This is a REAL account: the demo bot never gets its session.")
+    if account.kind == "real":
+        if not real.is_on(db, account):
+            raise AuthError(403, "real_refused", "This is a REAL account and real trading is not opted in: the bot "
+                                                 "never gets its session.")
+    elif account.kind != "demo":
+        raise AuthError(403, "real_refused", "This account is not a DEMO account: the bot never gets its session.")
     if not account.enabled:
         raise AuthError(409, "disabled", "This account is switched off.")
     if account.session_enc is None:
@@ -182,6 +218,8 @@ class SupervisorAccount(BaseModel):
     enabled: bool
     has_session: bool
     session_fingerprint: str | None
+    # REAL accounts: true only while the owner's opt-in is on
+    real_trading: bool = False
 
 
 class SupervisorAccounts(BaseModel):
@@ -191,22 +229,26 @@ class SupervisorAccounts(BaseModel):
 @router.get("/supervisor/accounts", response_model=SupervisorAccounts)
 def supervisor_accounts(_: Supervisor, db: DB) -> SupervisorAccounts:
     """Every PO account with what the supervisor needs to decide which to run: kind, switch, whether it has a
-    session and its fingerprint (a SHA-256, never the session)."""
-    rows = db.scalars(select(PoAccount).order_by(PoAccount.id))
+    session and its fingerprint (a SHA-256, never the session), and for a REAL account whether it is opted in."""
+    rows = db.scalars(select(PoAccount).order_by(PoAccount.id)).all()
     return SupervisorAccounts(accounts=[SupervisorAccount(
         id=a.id, kind=a.kind, enabled=a.enabled, has_session=a.session_enc is not None,
-        session_fingerprint=a.session_fingerprint if a.session_enc is not None else None) for a in rows])
+        session_fingerprint=a.session_fingerprint if a.session_enc is not None else None,
+        real_trading=real.is_on(db, a)) for a in rows])
 
 
 @router.post("/supervisor/accounts/{account_id}/worker-token")
 def worker_token(account_id: int, _: Supervisor, db: DB) -> Response:
-    """A fresh worker token for a switched-on DEMO account with a session (the previous one stops working).
-    REAL accounts are refused. Audited without the token."""
+    """A fresh worker token for a switched-on DEMO account with a session, or a REAL one whose owner opted in to real
+    trading (the previous one stops working). Other REAL accounts are refused. Audited without the token."""
     account = db.get(PoAccount, account_id, with_for_update=True)
     if account is None:
         raise AuthError(404, "not_found", "No such Pocket Option account.")
-    if account.kind != "demo":
-        raise AuthError(403, "real_refused", "This is a REAL account: the demo bot never runs it.")
+    if account.kind == "real":
+        if not real.is_on(db, account):
+            raise AuthError(403, "real_refused", "This is a REAL account and real trading is not opted in.")
+    elif account.kind != "demo":
+        raise AuthError(403, "real_refused", "This account is not a DEMO account: the demo bot never runs it.")
     if not account.enabled:
         raise AuthError(409, "disabled", "This account is switched off.")
     if account.session_enc is None:
@@ -221,7 +263,7 @@ def worker_token(account_id: int, _: Supervisor, db: DB) -> Response:
 def tournament_token(account_id: int, _: Supervisor, db: DB) -> Response:
     """A fresh worker token for a switched-on TOURNAMENT account (docs/tournament-mode.md): its worker reads its
     config and reports its status with it. No session is ever handed out for it (the session route refuses every
-    non-demo account), so the worker can only run its dry run. Audited without the token."""
+    tournament account), so the worker can only run its dry run. Audited without the token."""
     account = db.get(PoAccount, account_id, with_for_update=True)
     if account is None:
         raise AuthError(404, "not_found", "No such Pocket Option account.")
@@ -233,3 +275,43 @@ def tournament_token(account_id: int, _: Supervisor, db: DB) -> Response:
     audit(db, "worker_token_issued", None, None, account=account.id, kind=account.kind, account_user=account.user_id)
     db.commit()
     return Response(json.dumps({"token": token}), media_type="application/json", headers=NO_STORE)
+
+
+class RealEventIn(BaseModel):
+    """One finished real ladder from the real-money worker (po_demo/real.py RealBot._end). Unknown keys are ignored;
+    the numbers are only shown in the alert text."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    kind: Literal["ladder_result"]
+    key: str = Field(min_length=1, max_length=120, pattern=r"^[a-z_]+:[A-Za-z0-9_.:-]{1,100}$")
+    opt_in_id: int | None = Field(None, ge=0)
+    ladder_id: int | None = None
+    asset: str | None = Field(None, max_length=64)
+    direction: str | None = Field(None, max_length=8)
+    channel: str | None = Field(None, max_length=200)
+    status: str | None = Field(None, max_length=32)
+    final_level: int | None = None
+    orders: int | None = None
+    note: str | None = Field(None, max_length=300)
+    pnl: float | None = None
+    staked: float | None = None
+    today_pnl: float | None = None
+
+
+class RealEventOut(BaseModel):
+    ok: bool
+    alerts: int
+
+
+@router.post("/accounts/{account_id}/real-events", response_model=RealEventOut)
+def real_event(account_id: int, body: RealEventIn, request: Request, account: BotAccount, db: DB) -> RealEventOut:
+    """Alerts for one finished real ladder (level, total staked, P&L, today's P&L) to the account's user and every
+    owner, sent to Telegram by the backend's alerts round. A repeated key adds nothing. Only REAL accounts."""
+    if account.kind != "real":
+        raise AuthError(403, "not_real", "Real-money events are for REAL accounts only.")
+    title, text = real.result_text(body.model_dump())
+    made = real.alert(db, account, body.key, title, text,
+                      f"{request.app.state.settings.dashboard_url.rstrip('/')}/live", clock.now())
+    db.commit()
+    return RealEventOut(ok=True, alerts=len(made))
