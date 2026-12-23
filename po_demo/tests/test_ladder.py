@@ -261,10 +261,24 @@ def test_incorrect_exptime_is_resent_a_few_seconds_later(settings, guard):
     assert orders[0]["open_utc"] == T0 + 300 + 2 * settings.exptime_retry_s
 
 
+def test_incorrect_exptime_rollover_window_of_15_s_is_ridden_out(settings, guard):
+    # 2026-12-18 22:00 UTC: ladder 2003 lost its level 5 because PO still refused at 22:00:09, after 3 retries.
+    # Five refusals 3 s apart (15 s) must now be ridden out by the defaults.
+    server = FakePOServer(results=["win"], reject=["IncorrectExpTime"] * 5)
+    _, _, lad, orders = run(_run_one(settings, guard, server))
+    assert server.rejected == 5 and len(server.orders) == 1
+    assert lad["status"] == "won" and len(orders) == 1
+
+
+def test_incorrect_exptime_retries_cover_about_a_minute(settings):
+    assert settings.exptime_retries * settings.exptime_retry_s >= 60
+
+
 def test_incorrect_exptime_gives_up_after_retries(settings, guard):
-    server = FakePOServer(reject=["IncorrectExpTime"] * 4)
+    n = settings.exptime_retries + 1
+    server = FakePOServer(reject=["IncorrectExpTime"] * n)
     _, _, lad, _ = run(_run_one(settings, guard, server))
-    assert server.rejected == 4 and server.orders == []
+    assert server.rejected == n and server.orders == []
     assert lad["status"] == "aborted" and "IncorrectExpTime" in lad["note"]
 
 
