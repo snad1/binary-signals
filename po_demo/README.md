@@ -106,6 +106,16 @@ Dashboard mode (`"settings_source": "dashboard", "dashboard_account_id": N`, opt
   a ladder, so turning it on or off never changes a running ladder. The same-trade check (one ladder per asset and
   direction) uses the traded direction. Older databases get the columns on open (`reversed` 0). Deploy this bot
   version before switching Reverse on in the dashboard: an older bot ignores the key and trades as posted.
+- Instant entry (the dashboard's per-channel switch, or `config.json` `"instant_channels": [<chat id>, ...]`): the
+  first order of a ladder from that channel goes in as soon as the bot sees the signal (its recorder poll, every
+  `poll_s` 5 s), not at the next mark or the stated time; the expiry stays the signal's, counted from the placement.
+  Every entry check still runs (payout floor, asset open, balance, exposure, controls, same-trade check) and later
+  Martingale levels, Reverse and the 22:00 UTC rollover retry are unchanged. A call seen after its stated time is
+  traded at once too, but not one seen a whole expiry or more after its entry time (the recorder's mark for a timeless
+  source): that keeps the normal rule (late, or the next mark). Ladders store `instant`, `scheduled_entry_utc` (what
+  the normal rule gave), `placed_utc`, `seen_to_place_s` and `schedule_to_place_s` (both measured when the first
+  order is sent, for every ladder); `signals_seen` gets `instant`. Deploy this bot before switching it on: an older
+  bot ignores the key and waits for the entry time.
 
 ## One worker per account (Epic 8 phase B)
 `config.json`: `"settings_source": "dashboard", "bot_mode": "supervisor"` (default `"bot_mode": "single"`: exactly
@@ -175,7 +185,7 @@ past ones become `missed_restart`.
   settings rules shared with the dashboard).
 - `data/po_demo.db`: `signals_seen`, `ladders` (signal, channel, asset, direction, channel vs aligned entry,
   status, final level, P&L), `orders` (level, attempt, stake, payout, open/close times, result, P&L, deal id).
-- `config.example.json` -> `/opt/po-demo/config.json` (optional): `channels`, `exposure_cap`, `min_entry_payout_pct`, `max_ladder_cost`, `signals_db`, `reversed_channels`.
+- `config.example.json` -> `/opt/po-demo/config.json` (optional): `channels`, `exposure_cap`, `min_entry_payout_pct`, `max_ladder_cost`, `signals_db`, `reversed_channels`, `instant_channels`.
   Env overrides: `PO_DEMO_ROOT`, `PO_DEMO_CONFIG`, `PO_DEMO_SIGNALS_DB`, `PO_DEMO_EXPOSURE_CAP`.
 - `report.py`: per channel and overall: ladders, wins at each level, full losses, first-entry (L0) win rate
   with 95% Wilson CI vs break-even at the observed payout, net P&L, max drawdown, peak money at risk,

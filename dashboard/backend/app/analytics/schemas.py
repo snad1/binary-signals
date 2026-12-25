@@ -113,6 +113,16 @@ class Reverse(BaseModel):
     shadow: list[ShadowRow]
 
 
+class InstantGroup(ReverseGroup):
+    """Ladders whose first order waited for the entry time (`scheduled`) or went in when the signal was seen
+    (`instant`), plus the average seconds from the scheduled time to the first order (negative = earlier)."""
+    avg_schedule_to_place_s: float | None = None
+
+
+class Instant(BaseModel):
+    groups: list[InstantGroup]
+
+
 class Analytics(BaseModel):
     scope: str
     account_id: int | None
@@ -129,6 +139,8 @@ class Analytics(BaseModel):
     min_n: int
     # reversed vs as-posted ladders, and every channel's first entries judged both ways (channel Reverse switch)
     reverse: Reverse | None = None
+    # scheduled vs instant first entries (channel Instant entry switch)
+    instant: Instant | None = None
     # the single account's kind, and its money unit: "T" (tournament units) or "$"
     kind: str | None = None
     unit: str = "$"

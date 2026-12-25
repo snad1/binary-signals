@@ -1,8 +1,9 @@
 """/api/channels: the global list of signal sources (Epic 4).
 
 Everyone signed in sees the list and switches trading per channel on their own PO accounts (`owned()`); only the
-owner adds, edits, onboards, archives or deletes channels, and switches Reverse (trade the opposite direction) per
-demo account and channel. A channel starts `onboarding` (recorded, never traded) and
+owner adds, edits, onboards, archives or deletes channels, and switches Reverse (trade the opposite direction) and
+Instant entry (first order as soon as the signal is seen) per account and channel. A channel starts `onboarding`
+(recorded, never traded) and
 becomes `recording` (tradeable) only through "mark ready": step-up 2FA plus enough pasted samples that the recorder's
 own parser reads as signals. Archived channels are never tradeable and lose their per-account switches.
 Nothing here touches the recorder or the bot yet: they keep reading their own files until Epic 8.
@@ -162,24 +163,29 @@ def list_channels(auth: UserAuth, db: DB, archived: bool = Query(False, descript
 
 @router.get("/trading", response_model=TradingOut)
 def trading(auth: UserAuth, db: DB) -> TradingOut:
-    """The caller's PO accounts (the owner: everyone's) with the channels each one trades and the reversed ones."""
+    """The caller's PO accounts (the owner: everyone's) with the channels each one trades, the reversed and the
+    instant ones."""
     accounts = db.execute(owned(select(PoAccount, User.email).join(User, User.id == PoAccount.user_id), PoAccount,
                                 auth.user).order_by(User.email, PoAccount.id)).all()
     ids = [a.id for a, _ in accounts]
     on: dict[int, list[int]] = {i: [] for i in ids}
     rev: dict[int, list[int]] = {i: [] for i in ids}
+    inst: dict[int, list[int]] = {i: [] for i in ids}
     if ids:
-        rows = db.execute(select(AccountChannel.account_id, AccountChannel.channel_id, AccountChannel.reverse)
+        rows = db.execute(select(AccountChannel.account_id, AccountChannel.channel_id, AccountChannel.reverse,
+                                 AccountChannel.instant)
                           .join(Channel, Channel.id == AccountChannel.channel_id)
                           .where(AccountChannel.account_id.in_(ids), Channel.status == "recording")
                           .order_by(AccountChannel.channel_id))
-        for aid, cid, reverse in rows:
+        for aid, cid, reverse, instant in rows:
             on[aid].append(cid)
             if reverse:
                 rev[aid].append(cid)
+            if instant:
+                inst[aid].append(cid)
     return TradingOut(accounts=[TradingAccount(id=a.id, label=a.label, kind=a.kind, enabled=a.enabled,
                                                user_id=a.user_id, user_email=email, channel_ids=on[a.id],
-                                               reversed_channel_ids=rev[a.id])
+                                               reversed_channel_ids=rev[a.id], instant_channel_ids=inst[a.id])
                                 for a, email in accounts])
 
 
@@ -194,9 +200,18 @@ def account_channel_map(db: Session, account_id: int) -> dict[str, str]:
 
 def account_reversed_channels(db: Session, account_id: int) -> list[str]:
     """Bare chat ids of the ready channels an account trades with Reverse on (a subset of account_channel_map)."""
+    return _flagged_channels(db, account_id, AccountChannel.reverse)
+
+
+def account_instant_channels(db: Session, account_id: int) -> list[str]:
+    """Bare chat ids of the ready channels an account trades with Instant entry on."""
+    return _flagged_channels(db, account_id, AccountChannel.instant)
+
+
+def _flagged_channels(db: Session, account_id: int, flag: Any) -> list[str]:
     return list(db.scalars(select(Channel.chat_id)
                            .join(AccountChannel, AccountChannel.channel_id == Channel.id)
-                           .where(AccountChannel.account_id == account_id, AccountChannel.reverse.is_(True),
+                           .where(AccountChannel.account_id == account_id, flag.is_(True),
                                   Channel.status == "recording", Channel.chat_id.is_not(None))
                            .order_by(Channel.id)))
 
@@ -217,6 +232,8 @@ def export(auth: OwnerAuth, db: DB) -> ExportOut:
         cfg: dict[str, Any] = {"channels": mapping}
         if a.kind == "demo" and (rev := account_reversed_channels(db, a.id)):
             cfg["reversed_channels"] = rev
+        if a.kind == "demo" and (inst := account_instant_channels(db, a.id)):
+            cfg["instant_channels"] = inst
         po.append(PoExport(account_id=a.id, account_label=a.label, user_email=email, channels=mapping,
                            config_json=json.dumps(cfg, indent=2, ensure_ascii=False)))
     return ExportOut(recorder_yaml=recorder_config.dump_yaml(entries), po_demo=po, warnings=warnings)
@@ -440,19 +457,40 @@ def toggle_trading(channel_id: int, account_id: int, body: ToggleIn, auth: UserA
     elif not body.enabled and link is not None:
         db.delete(link)
         _audit(db, "channel_trading_off", client, auth, ch, account=a.id, account_user=a.user_id, kind=a.kind,
-               **({"reverse_was_on": True} if link.reverse else {}))
+               **({"reverse_was_on": True} if link.reverse else {}),
+               **({"instant_was_on": True} if link.instant else {}))
         db.commit()
     return _trading_row(db, a, email)
 
 
 def _trading_row(db: Session, a: PoAccount, email: str) -> TradingAccount:
-    links = db.execute(select(AccountChannel.channel_id, AccountChannel.reverse)
+    links = db.execute(select(AccountChannel.channel_id, AccountChannel.reverse, AccountChannel.instant)
                        .join(Channel, Channel.id == AccountChannel.channel_id)
                        .where(AccountChannel.account_id == a.id, Channel.status == "recording")
                        .order_by(AccountChannel.channel_id)).all()
     return TradingAccount(id=a.id, label=a.label, kind=a.kind, enabled=a.enabled, user_id=a.user_id,
-                          user_email=email, channel_ids=[cid for cid, _ in links],
-                          reversed_channel_ids=[cid for cid, rev in links if rev])
+                          user_email=email, channel_ids=[cid for cid, _, _ in links],
+                          reversed_channel_ids=[cid for cid, rev, _ in links if rev],
+                          instant_channel_ids=[cid for cid, _, inst in links if inst])
+
+
+def _switch_link(channel_id: int, account_id: int, db: Session, what: str) -> tuple[PoAccount, str, Channel,
+                                                                                    AccountChannel]:
+    """The locked account, its user's email, the channel and the link for a per-channel owner switch (Reverse,
+    Instant entry): demo accounts, or REAL accounts while real trading is on; the account must trade the channel."""
+    row = db.execute(select(PoAccount, User.email).join(User, User.id == PoAccount.user_id)
+                     .where(PoAccount.id == account_id).with_for_update(of=PoAccount)).first()
+    if row is None:
+        raise AuthError(404, "not_found", "No such Pocket Option account.")
+    a, email = row
+    ch = _load(db, channel_id)
+    if a.kind != "demo" and not (a.kind == "real" and real_trading.is_on(db, a)):
+        raise AuthError(409, "demo_only", f"{what} is for demo accounts and for REAL accounts with real trading "
+                                          "switched on. A tournament dry run follows its demo account's ladders.")
+    link = db.get(AccountChannel, (a.id, ch.id), with_for_update=True)
+    if link is None or ch.status != "recording":
+        raise AuthError(409, "not_trading", "Switch trading of this channel on for this account first.")
+    return a, email, ch, link
 
 
 @router.put("/{channel_id}/accounts/{account_id}/reverse", response_model=TradingAccount)
@@ -461,22 +499,27 @@ def set_reverse(channel_id: int, account_id: int, body: ToggleIn, auth: OwnerAut
     """Owner only, with step-up 2FA either way: trade this channel's signals on this DEMO account in the opposite
     direction (PUT becomes CALL and back). The account must already trade the channel. The bot applies it to
     ladders that start afterwards; a running ladder keeps its direction. Audited."""
-    row = db.execute(select(PoAccount, User.email).join(User, User.id == PoAccount.user_id)
-                     .where(PoAccount.id == account_id).with_for_update(of=PoAccount)).first()
-    if row is None:
-        raise AuthError(404, "not_found", "No such Pocket Option account.")
-    a, email = row
-    ch = _load(db, channel_id)
-    if a.kind != "demo" and not (a.kind == "real" and real_trading.is_on(db, a)):
-        raise AuthError(409, "demo_only", "Reverse is for demo accounts and for REAL accounts with real trading "
-                                          "switched on. A tournament dry run follows its demo account's ladders.")
-    link = db.get(AccountChannel, (a.id, ch.id), with_for_update=True)
-    if link is None or ch.status != "recording":
-        raise AuthError(409, "not_trading", "Switch trading of this channel on for this account first.")
+    a, email, ch, link = _switch_link(channel_id, account_id, db, "Reverse")
     if link.reverse != body.enabled:
         check_recent_2fa(auth)
         link.reverse = body.enabled
         _audit(db, "channel_reverse_on" if body.enabled else "channel_reverse_off", client, auth, ch, account=a.id,
+               account_user=a.user_id, kind=a.kind)
+        db.commit()
+    return _trading_row(db, a, email)
+
+
+@router.put("/{channel_id}/accounts/{account_id}/instant", response_model=TradingAccount)
+def set_instant(channel_id: int, account_id: int, body: ToggleIn, auth: OwnerAuth, db: DB,
+                client: ClientInfo) -> TradingAccount:
+    """Owner only, with step-up 2FA either way, the same rules as Reverse: place this channel's first order on this
+    account as soon as the bot sees the signal instead of at its entry time. Later Martingale levels are unchanged.
+    The bot applies it to ladders that start afterwards. Audited."""
+    a, email, ch, link = _switch_link(channel_id, account_id, db, "Instant entry")
+    if link.instant != body.enabled:
+        check_recent_2fa(auth)
+        link.instant = body.enabled
+        _audit(db, "channel_instant_on" if body.enabled else "channel_instant_off", client, auth, ch, account=a.id,
                account_user=a.user_id, kind=a.kind)
         db.commit()
     return _trading_row(db, a, email)

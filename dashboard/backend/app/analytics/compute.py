@@ -201,17 +201,40 @@ def first_entries(ladders: list[dict], orders: list[dict], signals: list[dict], 
 
 
 REVERSE_GROUPS = (("normal", "As posted", False), ("reversed", "Reversed", True))
+INSTANT_GROUPS = (("scheduled", "At the entry time", False), ("instant", "Instant entry", True))
 
 
 def reverse_split(ladders: list[dict], orders: list[dict]) -> list[dict]:
-    """Ladders traded as posted vs reversed: ladders, won, full losses, P&L and the first-entry win rate with its
-    95% range and break-even at its average payout. One pass with the definitions of report.group_stats (a test
-    checks them against it), because calling it per group also sorts every order for risk and drawdown."""
+    """Ladders traded as posted vs reversed (see flag_split)."""
+    return flag_split(ladders, orders, "reversed", REVERSE_GROUPS)
+
+
+def instant_split(ladders: list[dict], orders: list[dict]) -> list[dict]:
+    """Ladders whose first order waited for the entry time vs went in as soon as the signal was seen (Instant entry;
+    rows from before the switch count as scheduled), with the average seconds from the scheduled time to the
+    placement of the first order."""
+    out = flag_split(ladders, orders, "instant", INSTANT_GROUPS)
+    delays: dict[bool, list[float]] = {False: [], True: []}
+    for x in ladders:
+        if x.get("schedule_to_place_s") is not None:
+            delays[bool(x.get("instant"))].append(x["schedule_to_place_s"])
+    for row, (_, _, want) in zip(out, INSTANT_GROUPS, strict=True):
+        d = delays[want]
+        row["avg_schedule_to_place_s"] = round(math.fsum(d) / len(d), 1) if d else None
+    return out
+
+
+def flag_split(ladders: list[dict], orders: list[dict], flag: str,
+               groups: tuple[tuple[str, str, bool], ...]) -> list[dict]:
+    """Ladders split by a 0/1 ladder column (`reversed`, `instant`): ladders, won, full losses, P&L and the
+    first-entry win rate with its 95% range and break-even at its average payout. One pass with the definitions of
+    report.group_stats (a test checks them against it), because calling it per group also sorts every order for
+    risk and drawdown."""
     acc = {want: {"ladders": 0, "finished": 0, "won": 0, "full_loss": 0, "pnl": 0.0, "l0_k": 0, "l0_n": 0, "pcts": []}
-           for _, _, want in REVERSE_GROUPS}
+           for _, _, want in groups}
     rev_of = {}
     for x in ladders:
-        rev = rev_of[x["id"]] = bool(x.get("reversed"))
+        rev = rev_of[x["id"]] = bool(x.get(flag))
         r = acc[rev]
         r["ladders"] += 1
         r["pnl"] += x["pnl"] or 0.0
@@ -228,7 +251,7 @@ def reverse_split(ladders: list[dict], orders: list[dict]) -> list[dict]:
         if o["payout_pct"]:
             r["pcts"].append(o["payout_pct"])
     out = []
-    for key, label, want in REVERSE_GROUPS:
+    for key, label, want in groups:
         r = acc[want]
         st = {"l0_k": r["l0_k"], "l0_n": r["l0_n"],
               "ratio": math.fsum(r["pcts"]) / len(r["pcts"]) / 100.0 if r["pcts"] else None}
@@ -328,6 +351,7 @@ def analytics(ladders: list[dict], orders: list[dict], signals: list[dict], star
         "features": feature_tables(entries, zone),
         "first_entries": len(entries),
         "reverse": {"groups": reverse_split(lad, ords), "shadow": shadow_opposite(entries)},
+        "instant": {"groups": instant_split(lad, ords)},
     }
 
 

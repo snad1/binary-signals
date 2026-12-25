@@ -3,7 +3,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
 
-import type { Analytics, AnalyticsReverse, AssetRow, Claims, ClaimsChannel, FeatureTable, PoAccount, RateRow } from "@/lib/api";
+import type { Analytics, AnalyticsInstant, AnalyticsReverse, AssetRow, Claims, ClaimsChannel, FeatureTable, PoAccount, RateRow } from "@/lib/api";
 import { ApiError, getJson } from "@/lib/api";
 import { dateTime, level, money as fmtMoney, pct, signedMoney as fmtSigned } from "@/lib/format";
 import { browserTimeZone, offsetLabel, presetRange, rangeQuery, type UtcRange } from "@/lib/range";
@@ -246,6 +246,7 @@ export function AnalyticsView({ data, tz }: { data: Analytics; tz: string }) {
 
       <AssetsTable assets={data.assets} unit={unit} />
       {data.reverse ? <ReversePanel reverse={data.reverse} minN={data.min_n} unit={unit} /> : null}
+      {data.instant ? <InstantPanel instant={data.instant} minN={data.min_n} unit={unit} /> : null}
       <FeatureTables tables={data.features} minN={data.min_n} total={data.first_entries} />
     </div>
   );
@@ -253,6 +254,57 @@ export function AnalyticsView({ data, tz }: { data: Analytics; tz: string }) {
 
 function rateCell(r: RateRow): string {
   return r.n ? `${pct(r.rate)} (${interval(r.ci_low, r.ci_high)})` : "-";
+}
+
+function seconds(s: number | null): string {
+  if (s === null) return "-";
+  const r = Math.round(s);
+  return `${r > 0 ? "+" : ""}${r} s`;
+}
+
+/** Channel Instant entry: ladders whose first order waited for the entry time vs went in as soon as the signal
+ *  arrived, with the report's figures and how far from the scheduled time the first order went in. */
+export function InstantPanel({ instant, minN, unit }: { instant: AnalyticsInstant; minN: number; unit: string }) {
+  const { signedMoney } = fmt(unit);
+  return (
+    <Panel title="Instant entry vs at the entry time">
+      <p className="mb-3 text-p2 text-muted">
+        {`A channel switched to Instant entry gets its first order as soon as the signal arrives. "From schedule" is the average time between the entry time the normal rule gives and the first order (negative = earlier). Rows with fewer than ${minN} entries are greyed.`}
+      </p>
+      <div className="overflow-x-auto">
+        <table className="w-full min-w-[640px]" aria-label="Instant vs scheduled">
+          <thead>
+            <tr className="border-b border-border-subtle">
+              <th className={th}>First order</th>
+              <th className={`${th} text-right`}>Ladders</th>
+              <th className={`${th} text-right`}>Won</th>
+              <th className={`${th} text-right`}>Lost all</th>
+              <th className={`${th} text-right`}>P&amp;L</th>
+              <th className={`${th} text-right`}>First entry (95%)</th>
+              <th className={`${th} text-right`}>Break-even</th>
+              <th className={`${th} text-right`}>From schedule</th>
+            </tr>
+          </thead>
+          <tbody>
+            {instant.groups.map((g) => (
+              <tr key={g.key} className={`border-b border-border-subtle last:border-0 ${g.first_entry.n < minN ? "text-subtle" : ""}`}>
+                <td className={`${td} font-semibold`}>{g.label}</td>
+                <td className={num}>{g.ladders}</td>
+                <td className={num}>{g.won}</td>
+                <td className={num}>{g.full_loss}</td>
+                <td className={`${num} ${pnlCls(g.pnl)}`}>{signedMoney(g.pnl)}</td>
+                <td className={num}>
+                  {g.first_entry.n ? `${pct(g.first_entry.rate)} of ${g.first_entry.n} (${interval(g.first_entry.ci_low, g.first_entry.ci_high)})` : "-"}
+                </td>
+                <td className={num}>{pct(g.first_entry.break_even)}</td>
+                <td className={num}>{seconds(g.avg_schedule_to_place_s)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+    </Panel>
+  );
 }
 
 /** Channel Reverse: ladders traded as posted vs reversed with the report's figures, and the shadow comparison of

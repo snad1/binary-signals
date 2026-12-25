@@ -95,6 +95,7 @@ function live(nowS: number, over: Partial<Live["status"]> = {}): Live {
         next: { level: 0, stake: 1, payout_pct: null, staked_after: 1 },
         expiry_s: 60,
         expiry_source: "signal",
+        instant: true,
       },
     ],
     recent: [
@@ -436,6 +437,8 @@ describe("ladder controls and expiry", () => {
     const { posts } = setup();
     const row = await screen.findByTestId("ladder-3");
     expect(within(row).getByTestId("ladder-expiry-3").textContent).toBe("1 min expiry, from the signal");
+    expect(within(row).getByTestId("ladder-instant-3").textContent).toBe("Instant");
+    expect(screen.queryByTestId("ladder-instant-1")).toBeNull();
     const open = screen.getByTestId("ladder-1");
     expect(within(open).getByText(OPEN_ORDER_NOTE)).toBeTruthy();
     expect(within(open).queryByRole("button", { name: "Cancel ladder" })).toBeNull();

@@ -87,13 +87,15 @@ class MultiDash:
                     a = outer.accounts[aid]
                     if what == "config":
                         v = "%016x" % (abs(hash((aid, a["enabled"], json.dumps(a["values"], sort_keys=True),
-                                                 bool(a.get("reversed")))))
+                                                 bool(a.get("reversed")), bool(a.get("instant")))))
                                        % 16 ** 16)
                         body = payload(version=v, account_id=aid, kind=a["kind"], enabled=a["enabled"],
                                        channels={MAGIC: "Magic Trader"}, values=a["values"],
                                        new_ladders=a.get("new_ladders", "allowed"))
                         if a.get("reversed"):
                             body["reversed_channels"] = [MAGIC]
+                        if a.get("instant"):
+                            body["instant_channels"] = [MAGIC]
                         if a["kind"] == "tournament":
                             body["money"]["values"] = {**money_rules.TOURNAMENT_DEFAULTS, **a["values"]}
                             body["tournament"] = a.get("tournament") or {

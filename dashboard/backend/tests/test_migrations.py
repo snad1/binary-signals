@@ -28,7 +28,7 @@ TABLES_0010 = TABLES_0009 | {"alert_rules", "alert_state", "alerts", "alert_user
 TABLES_0011 = TABLES_0010 | {"ladder_controls"}
 TABLES_0013 = TABLES_0011 | {"tournament_settings"}
 TABLES = TABLES_0013 | {"real_trading"}
-HEAD = "0014"
+HEAD = "0015"
 COLS_0002 = {"users": {"totp_confirmed_at", "totp_last_step", "disabled_at"},
              "auth_sessions": {"token_hash", "stage", "last_2fa_at", "ip", "user_agent"},
              "audit_log": {"ip", "user_agent"}}
@@ -530,4 +530,32 @@ def test_0014_real_trading_up_and_down_keeps_accounts_and_is_off_by_default(engi
         assert _tables(con) == TABLES_0013 and "real" not in _columns(con, "bot_status")
         assert con.execute(text("SELECT kind FROM po_accounts")).scalar() == "real"
         command.upgrade(_cfg(con), "head")
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD
+
+
+def test_0015_channel_instant_up_and_down_keeps_the_switches(engine):
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0014")
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('a@b.c', 'h') RETURNING id")).scalar()
+        acc = con.execute(text("INSERT INTO po_accounts(user_id, label) VALUES (:u, 'd') RETURNING id"),
+                          {"u": uid}).scalar()
+        ch = con.execute(text("INSERT INTO channels(peer, chat_id, label, status) VALUES ('-1001', '1', 'c', "
+                              "'recording') RETURNING id")).scalar()
+        con.execute(text("INSERT INTO po_account_channels(account_id, channel_id, reverse) VALUES (:a, :c, true)"),
+                    {"a": acc, "c": ch})
+        assert "instant" not in _columns(con, "po_account_channels")
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0015")
+        assert con.execute(text("SELECT account_id, channel_id, reverse, instant FROM po_account_channels")).one() \
+            == (acc, ch, True, False)
+        con.execute(text("UPDATE po_account_channels SET instant = true"))
+    with pytest.raises(IntegrityError), engine.begin() as con:
+        con.execute(text("UPDATE po_account_channels SET instant = NULL"))
+    with engine.begin() as con:
+        command.downgrade(_cfg(con), "0014")
+        assert "instant" not in _columns(con, "po_account_channels")
+        assert con.execute(text("SELECT account_id, channel_id, reverse FROM po_account_channels")).one() == (
+            acc, ch, True)
+        command.upgrade(_cfg(con), "head")
+        assert con.execute(text("SELECT instant FROM po_account_channels")).scalar() is False
         assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD

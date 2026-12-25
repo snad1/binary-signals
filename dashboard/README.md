@@ -199,6 +199,11 @@ channels from here only when it runs in dashboard mode (see "Bot link"); in file
   Reverse setting with it. Real and tournament accounts answer 409 `demo_only` (a tournament dry run copies its demo
   account's ladders, reversed ones included). The account's user sees a "Reversed" tag. The bot payload carries
   `reversed_channels` only while one is on, so no other account's config version changes.
+- **Instant entry** (owner only, step-up 2FA both ways, `PUT /api/channels/{id}/accounts/{account}/instant`), next
+  to Reverse and with the same rules (demo accounts, REAL accounts while real trading is on, 409 `demo_only`
+  otherwise, dropped when trading of the channel is switched off): the bot places that channel's first order as soon
+  as it sees the signal instead of at its entry time. The account's user sees an "Instant entry" tag. The bot payload
+  carries `instant_channels` only while one is on.
 - **Nudge** (bot chats only: a positive id or a username ending in `bot`): command, quiet minutes, gap minutes, on/off,
   the same block the recorder's `nudge_loop` reads.
 - **Export** (`GET /api/channels/export`, owner): the `channels:` block `recorder/config.yaml` would hold (archived
@@ -211,7 +216,8 @@ channels from here only when it runs in dashboard mode (see "Bot link"); in file
   the owner's PO account (the only one, or `--account-id`); switches are only added, never removed.
 - **Audit**: `channel_created`, `_updated` (with the changed fields), `_samples_added`, `_sample_deleted`, `_ready`,
   `_archived`, `_restored`, `_deleted`, `_nudge_updated` (before and after), `channel_trading_on` / `_off` (account,
-  kind, account's user; `reverse_was_on` when a reversed channel is switched off), `channel_reverse_on` / `_off`, and
+  kind, account's user; `reverse_was_on` / `instant_was_on` when such a channel is switched off),
+  `channel_reverse_on` / `_off`, `channel_instant_on` / `_off`, and
   `channels_imported` from the CLI.
 
 ## Money settings (Epic 5)
@@ -365,6 +371,11 @@ sent, for any range, per account, plus more.
   is a loss the other way; ties are not first entries and count on neither side). Only recorded outcomes are used,
   no extra trades. Each ladder stores `direction` (traded), `signal_direction` (as posted) and `reversed`; rows from
   before the switch existed count as posted. The ladders CSV has both new columns.
+- **Instant entry vs at the entry time** (`instant` in the response): ladders whose first order waited for the entry
+  time vs went in as soon as the signal was seen, with the same figures and the average seconds from the scheduled
+  time to the first order (negative = earlier). Rows from before the switch count as scheduled. The Live page tags
+  instant ladders; the ladders CSV has `instant`, `scheduled_entry_utc`, `placed_utc`, `seen_to_place_s` and
+  `schedule_to_place_s`.
 - **Channels' claims** (`/api/analytics/claims`, paper, unverified; channel data, so every signed-in user sees it):
   per channel the recorder's own `bs.claims` numbers for the range (signals per day, OTC %, Deriv %, late %, claimed
   first-entry rate with interval, level histogram, sequences won vs break-even, results never posted, after the day's
@@ -642,8 +653,9 @@ both tables (the supervisor and its workers stop being able to call) and the two
 and keeps its cached list). `0011` adds `ladder_controls` (per-ladder Live page requests, cascade-deleted with the
 account); it changes no existing rows, and its downgrade drops the table with that history. `0013` adds
 `po_account_channels.reverse` (boolean, default false, so every existing switch stays as posted); its downgrade drops
-the column, and with it any Reverse that was on. Secret columns (`totp_secret_enc`, `session_enc`) hold ciphertext
-only. The `settings` key/value table from `0001` stays unused.
+the column, and with it any Reverse that was on. `0015` adds `po_account_channels.instant` (boolean, default false);
+its downgrade drops the column, and with it any Instant entry that was on. Secret columns (`totp_secret_enc`,
+`session_enc`) hold ciphertext only. The `settings` key/value table from `0001` stays unused.
 
 ## Deploying with Coolify (binary.snadstudio.com)
 
