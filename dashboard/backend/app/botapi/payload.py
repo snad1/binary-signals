@@ -12,7 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from ..accounts import real, tournament
-from ..channels.routes import account_channel_map, account_reversed_channels
+from ..channels.routes import account_channel_map, account_instant_channels, account_reversed_channels
 from ..live import controls, ladders
 from ..models import BotControl, PoAccount
 from ..money import store as money_store
@@ -38,8 +38,8 @@ def version_of(content: dict[str, Any]) -> str:
 
 def build_config(db: Session, account: PoAccount) -> dict[str, Any]:
     """The full payload for one account: channels it trades (and, for a demo or opted-in real account with any on,
-    the reversed ones), the newest money settings, the controls, the per-ladder requests from the Live page, a REAL
-    account's opt-in (`real`, po_demo.dashboard.parse_real_config), a version."""
+    the reversed and the instant ones), the newest money settings, the controls, the per-ladder requests from the
+    Live page, a REAL account's opt-in (`real`, po_demo.dashboard.parse_real_config), a version."""
     money_row = money_store.latest(db, account.id)
     ctl_row = controls.latest(db, account.id)
     st = controls.state(ctl_row)
@@ -62,8 +62,11 @@ def build_config(db: Session, account: PoAccount) -> dict[str, Any]:
         content["real"] = r
     if account.kind == "demo" or (account.kind == real.KIND and real.is_on(db, account)):
         # only when one is on, so the version (and the bot's applied config) of every other account is unchanged;
-        # a REAL account only while its owner opted in, like the Reverse switch in the dashboard
+        # a REAL account only while its owner opted in, like the Reverse and Instant switches in the dashboard
         reversed_channels = account_reversed_channels(db, account.id)
         if reversed_channels:
             content["reversed_channels"] = reversed_channels
+        instant_channels = account_instant_channels(db, account.id)
+        if instant_channels:
+            content["instant_channels"] = instant_channels
     return {**content, "version": version_of(content)}

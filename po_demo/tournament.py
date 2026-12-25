@@ -388,6 +388,12 @@ def _reverse_of(sl):
     return {"signal_direction": _col(sl, "signal_direction"), "reversed": int(bool(_col(sl, "reversed", 0)))}
 
 
+def _instant_of(sl):
+    """The demo ladder's Instant entry fields, so a dry copy is counted on the same side of the instant split. A
+    demo database from before Instant entry has none of them."""
+    return {"instant": int(bool(_col(sl, "instant", 0))), "scheduled_entry_utc": _col(sl, "scheduled_entry_utc")}
+
+
 class DryRun:
     """The tournament worker in dry mode: follows one DEMO account's database read-only and records what the
     tournament would have traded on the same signals. No socket, no session, no order ever leaves the process."""
@@ -470,7 +476,7 @@ class DryRun:
                     asset=r["asset"], source=r["source"], po_asset=r["po_asset"], direction=r["direction"],
                     channel_entry_utc=r["channel_entry_utc"], aligned_entry_utc=r["aligned_entry_utc"],
                     mg_entries=r["mg_entries"], seen_utc=self.now(), traded_direction=_col(r, "traded_direction"),
-                    reversed=int(bool(_col(r, "reversed", 0))))
+                    reversed=int(bool(_col(r, "reversed", 0))), instant=int(bool(_col(r, "instant", 0))))
         stop = self.stop_reason()
         if stop:
             self.s.add_signal(**base, status=stop, note="dry: tournament worker paused")
@@ -487,7 +493,7 @@ class DryRun:
                                 asset=sl["asset"], direction=sl["direction"], channel_entry_utc=sl["channel_entry_utc"],
                                 aligned_entry_utc=sl["aligned_entry_utc"], seen_utc=self.now(), status="scheduled",
                                 expiry_s=sl["expiry_s"], expiry_source=sl["expiry_source"],
-                                note=f"dry: replays demo ladder #{sl['id']}", **_reverse_of(sl))
+                                note=f"dry: replays demo ladder #{sl['id']}", **_reverse_of(sl), **_instant_of(sl))
         self.s.meta(f"shadow_ladder:{lid}", sl["id"])
         self.s.add_signal(**base, status="scheduled", ladder_id=lid)
 

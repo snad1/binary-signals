@@ -321,3 +321,26 @@ describe("Reverse panel", () => {
     expect(screen.queryByRole("table", { name: "Shadow comparison" })).toBeNull();
   });
 });
+
+describe("Instant entry panel", () => {
+  const instant = {
+    groups: [
+      { key: "scheduled" as const, label: "At the entry time", ladders: 40, finished: 40, won: 39, full_loss: 1, pnl: 12.5, first_entry: { ...fe, wins: 20, n: 40, rate: 0.5, ci_low: 0.35, ci_high: 0.65, break_even: 0.54 }, avg_schedule_to_place_s: 0.4 },
+      { key: "instant" as const, label: "Instant entry", ladders: 3, finished: 3, won: 3, full_loss: 0, pnl: 2.55, first_entry: { ...fe, wins: 2, n: 3, rate: 0.667, ci_low: 0.2, ci_high: 0.94, break_even: 0.54 }, avg_schedule_to_place_s: -184.2 },
+    ],
+  };
+
+  it("shows instant vs scheduled with the delay from the schedule, and only when the API sends it", () => {
+    render(<AnalyticsView data={{ ...analytics("account", 1), instant }} tz="UTC" />);
+    const table = screen.getByRole("table", { name: "Instant vs scheduled" });
+    const inst = within(table).getByText("Instant entry").closest("tr") as HTMLElement;
+    expect(inst.textContent).toContain("+$2.55");
+    expect(inst.textContent).toContain("67% of 3 (20%-94%)");
+    expect(inst.textContent).toContain("-184 s");
+    expect(inst.className).toContain("text-subtle");
+    expect((within(table).getByText("At the entry time").closest("tr") as HTMLElement).textContent).toContain("0 s");
+    cleanup();
+    render(<AnalyticsView data={analytics("account", 1)} tz="UTC" />);
+    expect(screen.queryByRole("table", { name: "Instant vs scheduled" })).toBeNull();
+  });
+});

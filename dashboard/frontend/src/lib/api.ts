@@ -351,6 +351,8 @@ export interface TradingAccount {
   channel_ids: number[];
   /** Channels this account trades in the opposite direction (owner's Reverse switch, demo accounts only). */
   reversed_channel_ids?: number[];
+  /** Channels whose first order goes in as soon as the signal arrives (owner's Instant entry switch). */
+  instant_channel_ids?: number[];
 }
 
 export interface ChannelsExport {
@@ -500,6 +502,8 @@ export interface LiveLadder {
   /** Order length of this ladder and where it came from. */
   expiry_s?: number;
   expiry_source?: "signal" | "channel" | "money";
+  /** First order placed as soon as the signal arrived (the channel's Instant entry switch). */
+  instant?: boolean;
   /** The newest Live page request for this ladder (none after "continue"). */
   control?: LadderControlState | null;
 }
@@ -531,6 +535,7 @@ export interface RecentLadder {
   staked: number;
   biggest_stake: number | null;
   expiry_s?: number;
+  instant?: boolean;
 }
 
 export interface Live {
@@ -723,6 +728,8 @@ export interface Analytics {
   min_n: number;
   /** Channel Reverse: ladders as posted vs reversed, and each channel's first entries judged both ways. */
   reverse?: AnalyticsReverse | null;
+  /** Channel Instant entry: ladders whose first order waited for the entry time vs went in at once. */
+  instant?: AnalyticsInstant | null;
   /** One account's kind and money unit: "T" for a tournament account (its dry run), "$" otherwise. */
   kind?: PoKind | null;
   unit?: string;
@@ -751,6 +758,16 @@ export interface ShadowRow {
 export interface AnalyticsReverse {
   groups: ReverseGroup[];
   shadow: ShadowRow[];
+}
+
+export interface InstantGroup extends Omit<ReverseGroup, "key"> {
+  key: "scheduled" | "instant";
+  /** Average seconds from the scheduled entry time to the first order (negative = earlier). */
+  avg_schedule_to_place_s: number | null;
+}
+
+export interface AnalyticsInstant {
+  groups: InstantGroup[];
 }
 
 export interface ClaimRate {

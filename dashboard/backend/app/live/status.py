@@ -141,6 +141,7 @@ def ladder_view(lad: Row, orders: list[Row], max_level: int = BOT_MAX_LEVEL,
         "level": level, "attempt": attempt, "max_level": max_level, "base_stake": base, "order": order,
         "holding": hold, "note": lad["note"], "staked": staked, "lost": lost, "next": nxt,
         "expiry_s": lad.get("expiry_s") or DEFAULT_EXPIRY_S, "expiry_source": lad.get("expiry_source") or "money",
+        "instant": bool(lad.get("instant")),
     }
 
 
@@ -207,7 +208,7 @@ def read_bot(path: str, now: float, max_level: int = BOT_MAX_LEVEL, recent_limit
             "final_level": x["final_level"], "pnl": x["pnl"], "payout_at_entry": x["payout_pct"], "note": x["note"],
             "orders": agg.get(x["id"], (0, 0.0, None))[0], "staked": agg.get(x["id"], (0, 0.0, None))[1],
             "biggest_stake": agg.get(x["id"], (0, 0.0, None))[2],
-            "expiry_s": x.get("expiry_s") or DEFAULT_EXPIRY_S,
+            "expiry_s": x.get("expiry_s") or DEFAULT_EXPIRY_S, "instant": bool(x.get("instant")),
         } for x in recent]
 
         marks, hb = _activity(con)

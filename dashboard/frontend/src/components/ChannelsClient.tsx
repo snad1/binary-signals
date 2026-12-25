@@ -673,6 +673,7 @@ export function ChannelsClient() {
                     {accounts.map((a) => {
                       const on = a.channel_ids.includes(c.id);
                       const reversed = (a.reversed_channel_ids ?? []).includes(c.id);
+                      const instant = (a.instant_channel_ids ?? []).includes(c.id);
                       return (
                         <td key={a.id} className="py-3 pr-4">
                           <Switch
@@ -685,21 +686,36 @@ export function ChannelsClient() {
                             }
                           />
                           {on && isOwner && a.kind !== "tournament" ? (
-                            <div className="mt-2 flex items-center gap-2 text-p2 text-muted">
-                              <Switch
-                                on={reversed}
-                                label={`Reverse ${c.label} on ${a.label}`}
-                                disabled={busy}
-                                title="Trade this channel's signals the opposite way (PUT becomes CALL). Applies to new ladders only; asks for a 2FA code."
-                                onChange={() =>
-                                  void act(`/api/channels/${c.id}/accounts/${a.id}/reverse`, { method: "PUT", body: { enabled: !reversed } }, [TRADING_KEY])
-                                }
-                              />
-                              Reverse
-                            </div>
-                          ) : on && reversed ? (
-                            <div className="mt-2">
-                              <Tag tone="warning">Reversed</Tag>
+                            <>
+                              <div className="mt-2 flex items-center gap-2 text-p2 text-muted">
+                                <Switch
+                                  on={reversed}
+                                  label={`Reverse ${c.label} on ${a.label}`}
+                                  disabled={busy}
+                                  title="Trade this channel's signals the opposite way (PUT becomes CALL). Applies to new ladders only; asks for a 2FA code."
+                                  onChange={() =>
+                                    void act(`/api/channels/${c.id}/accounts/${a.id}/reverse`, { method: "PUT", body: { enabled: !reversed } }, [TRADING_KEY])
+                                  }
+                                />
+                                Reverse
+                              </div>
+                              <div className="mt-2 flex items-center gap-2 text-p2 text-muted">
+                                <Switch
+                                  on={instant}
+                                  label={`Instant entry ${c.label} on ${a.label}`}
+                                  disabled={busy}
+                                  title="Place the first order as soon as the signal arrives instead of at its entry time. Martingale levels are unchanged. Applies to new ladders only; asks for a 2FA code."
+                                  onChange={() =>
+                                    void act(`/api/channels/${c.id}/accounts/${a.id}/instant`, { method: "PUT", body: { enabled: !instant } }, [TRADING_KEY])
+                                  }
+                                />
+                                Instant entry
+                              </div>
+                            </>
+                          ) : on && (reversed || instant) ? (
+                            <div className="mt-2 flex flex-wrap gap-1">
+                              {reversed ? <Tag tone="warning">Reversed</Tag> : null}
+                              {instant ? <Tag tone="primary">Instant entry</Tag> : null}
                             </div>
                           ) : null}
                         </td>

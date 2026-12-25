@@ -166,6 +166,8 @@ class TradingAccount(BaseModel):
     channel_ids: list[int]
     # the subset of channel_ids this account trades in the opposite direction (the owner's Reverse switch)
     reversed_channel_ids: list[int] = []
+    # the subset of channel_ids whose first order goes in as soon as the signal is seen (the owner's Instant switch)
+    instant_channel_ids: list[int] = []
 
 
 class TradingOut(BaseModel):

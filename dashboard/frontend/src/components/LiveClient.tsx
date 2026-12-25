@@ -205,6 +205,11 @@ function LadderRow({ x, now, accountId, isReal }: { x: LiveLadder; now: number; 
             {expiryText(x.expiry_s)} expiry, {EXPIRY_FROM[x.expiry_source ?? "money"]}
           </div>
         ) : null}
+        {x.instant ? (
+          <div className="mt-1" data-testid={`ladder-instant-${x.id}`}>
+            <Tag tone="primary">Instant</Tag>
+          </div>
+        ) : null}
       </td>
       <td className={td}>
         <Direction d={x.direction} />
@@ -599,6 +604,7 @@ function RecentTable({ data }: { data: Live }) {
                 <div className="text-p2 text-muted">
                   {r.channel ?? "-"}
                   {r.expiry_s ? `, ${expiryText(r.expiry_s)}` : ""}
+                  {r.instant ? ", Instant" : ""}
                 </div>
               </td>
               <td className={td}>

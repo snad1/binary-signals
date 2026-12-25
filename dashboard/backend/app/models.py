@@ -243,7 +243,10 @@ class AccountChannel(Base):
 
     `reverse` (migration 0013): the bot trades this channel's signals in the opposite direction on this account.
     Owner only, with step-up; read by the bot for new ladders only. Switching trading off drops the row, so a channel
-    switched on again starts with reverse off."""
+    switched on again starts with reverse off.
+
+    `instant` (migration 0015): the bot places this channel's first order on this account as soon as it sees the
+    signal, not at its entry time. Same permissions and life cycle as `reverse`."""
 
     __tablename__ = "po_account_channels"
 
@@ -252,6 +255,7 @@ class AccountChannel(Base):
                                             index=True)
     created_at: Mapped[datetime] = _now()
     reverse: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
+    instant: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
 
 
 class Setting(Base):

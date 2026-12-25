@@ -63,6 +63,8 @@ class LiveLadder(BaseModel):
     # order length of this ladder and where it came from: signal, channel (default), money (fixed or none given)
     expiry_s: int = 300
     expiry_source: str = "money"
+    # first order placed as soon as the signal was seen (the channel's Instant entry switch)
+    instant: bool = False
     control: LadderControlState | None = None
 
 
@@ -83,6 +85,7 @@ class RecentLadder(BaseModel):
     staked: float
     biggest_stake: float | None
     expiry_s: int = 300
+    instant: bool = False
 
 
 class Balance(BaseModel):

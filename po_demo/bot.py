@@ -3,7 +3,8 @@
 Timing (Snad's rules): a source without an entry time (PocketSignals) starts on the next UTC mark of its expiry
 after the bot sees it (1 min: next minute, 3 min: :00/:03/.., 5 min: :00/:05/.., 1 h: next hour); a source with an
 entry time starts at that time, and a call posted at or after its own entry time is skipped as late. Each later
-level goes in as soon as the previous result is in, with the same expiry.
+level goes in as soon as the previous result is in, with the same expiry. A channel switched to Instant entry gets its
+first order as soon as the bot sees the signal (Bot.handle_signal).
 
 Expiry per ladder (dashboard money `expiry_mode`): "signal" = the signal's own expiry (the recorder fills in the
 channel default when a post states none), "fixed" = the money expiry for every ladder (file mode: always 5 min).
@@ -281,12 +282,27 @@ class Bot:
             return sig.entry_utc
         return None
 
+    @staticmethod
+    def _instant_late(sig, now, expiry_s):
+        """Seconds the signal is past its entry time (stated, or the recorder's mark for a timeless one) when an
+        instant entry must not take it: a call seen a whole expiry or more after its entry time describes a trade
+        that is already over (a late repost, a backlog after downtime). None when instant entry may take it."""
+        if not sig.entry_utc:
+            return None
+        late = now - sig.entry_utc
+        return late if late >= expiry_s else None
+
     def handle_signal(self, sig):
         """Classify one recorder signal and schedule a ladder for it. Returns the status recorded.
 
         A channel switched to Reverse is traded in the opposite direction: the ladder row stores the traded
         direction (every level uses it), the signal's own direction and reversed=1. The switch is read here only,
-        so turning it on or off changes new ladders and never a running one."""
+        so turning it on or off changes new ladders and never a running one.
+
+        A channel switched to Instant entry gets its first order as soon as the signal is seen (entry = now) instead
+        of at the time the normal rule gives, even when that time already passed (a late call), unless it is a
+        whole expiry or more past it (then the normal rule decides, as with the switch off). Every check at entry
+        (payout, asset open, balance, exposure, controls) still runs in run_ladder."""
         if not self.src.allowed(sig):
             return "other_channel"
         now = self.clock.now()
@@ -295,6 +311,7 @@ class Bot:
         expiry, exp_src = self._expiry(sig)
         rev = sig.direction in OPPOSITE and sig.chat_id in self.cfg.reversed_channels
         traded = OPPOSITE[sig.direction] if rev else sig.direction
+        instant, scheduled = False, None
         if sig.direction not in ("CALL", "PUT"):
             status = "unparsed"
         elif expiry is None:
@@ -305,6 +322,13 @@ class Bot:
                 status = "no_equivalent"
             else:
                 aligned = self._entry_time(sig, now, expiry)
+                scheduled = aligned if aligned is not None else sig.entry_utc
+                if sig.chat_id in self.cfg.instant_channels:
+                    too_late = self._instant_late(sig, now, expiry)
+                    if too_late is None:
+                        instant, aligned = True, now
+                    else:
+                        note = f"instant entry skipped: seen {too_late:.0f} s after its entry time"
                 lid = None if aligned is None else self.s.find_ladder(po, traded, sig.entry_utc, aligned)
                 if aligned is None:
                     status = "late"   # Snad: a call posted at or after its own entry time is not traded
@@ -316,17 +340,21 @@ class Bot:
                     lid = self.s.new_ladder(signal_id=sig.id, chat_id=sig.chat_id, channel=channel, asset=po,
                                             direction=traded, signal_direction=sig.direction, reversed=int(rev),
                                             channel_entry_utc=sig.entry_utc, aligned_entry_utc=aligned,
-                                            seen_utc=now, status="scheduled", expiry_s=expiry, expiry_source=exp_src)
+                                            seen_utc=now, status="scheduled", expiry_s=expiry, expiry_source=exp_src,
+                                            instant=int(instant), scheduled_entry_utc=scheduled)
                     status = "scheduled"
                     self.spawn(self.run_ladder(lid))
+        if instant and scheduled is not None and now > scheduled:
+            note = f"instant entry {now - scheduled:.0f} s after its entry time"
         self.s.add_signal(signal_id=sig.id, chat_id=sig.chat_id, channel=channel, asset_raw=sig.asset_raw,
                           asset=sig.asset, source=sig.source, po_asset=po, direction=sig.direction,
-                          traded_direction=traded, reversed=int(rev),
+                          traded_direction=traded, reversed=int(rev), instant=int(instant),
                           channel_entry_utc=sig.entry_utc, aligned_entry_utc=aligned,
                           mg_entries=json.dumps(sig.mg_entries), status=status, ladder_id=lid, seen_utc=now, note=note)
         log.info("signal %s %s %s %s%s -> %s%s", sig.id, channel, sig.asset, sig.direction,
                  f" REVERSED to {traded}" if rev else "", status,
-                 f" at {time.strftime('%H:%M:%S', time.gmtime(aligned))}Z, {expiry} s ({exp_src})" if aligned else "")
+                 (" INSTANT" if instant else "")
+                 + (f" at {time.strftime('%H:%M:%S', time.gmtime(aligned))}Z, {expiry} s ({exp_src})" if aligned else ""))
         return status
 
     async def poll_once(self):
@@ -422,7 +450,7 @@ class Bot:
                     if self.open_exposure() + stake > cfg.exposure_cap + 1e-9:
                         self._end(lid, "capped", 0.0, note=f"open exposure {self.open_exposure():.2f} at cap")
                         return
-                    self.s.set_ladder(lid, payout_pct=pct)
+                    self.s.set_ladder(lid, payout_pct=pct, **self._placement(L))
                 bal = self.c.balance
                 if bal is None or bal < stake:
                     raise LadderAbort(f"demo balance {bal} cannot cover stake {stake:.2f}")
@@ -461,6 +489,15 @@ class Bot:
         finally:
             self.exposure.pop(lid, None)
             self.wake.pop(lid, None)
+
+    def _placement(self, L):
+        """When the first order goes out: its time, seconds since the signal was seen and since the time the normal
+        rule gave (negative = before it, as with Instant entry on a signal whose entry time is still ahead)."""
+        now = self.clock.now()
+        sched = L["scheduled_entry_utc"] if L["scheduled_entry_utc"] is not None else L["aligned_entry_utc"]
+        return {"placed_utc": now,
+                "seen_to_place_s": None if L["seen_utc"] is None else round(now - L["seen_utc"], 3),
+                "schedule_to_place_s": None if sched is None else round(now - sched, 3)}
 
     def _check_user(self, lid, placed):
         """Raise LadderStopped when the Live page asked to stop this ladder at this point. Only called while no

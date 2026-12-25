@@ -77,6 +77,8 @@ class RemoteConfig:
     tournament: dict | None = None
     # bare chat ids (a subset of `channels`) whose signals the bot trades in the opposite direction
     reversed_channels: frozenset = frozenset()
+    # bare chat ids (a subset of `channels`) whose first order goes in as soon as the signal is seen
+    instant_channels: frozenset = frozenset()
     # real accounts only: {enabled, opt_in_id}, the owner's opt-in
     real: dict | None = None
 
@@ -154,6 +156,7 @@ def _parse(payload, account_id, want_kind):
             raise InvalidConfig("a channel entry is malformed")
     real = _real_block(payload.get("real")) if want_kind == "real" else None
     reversed_channels = _reversed_channels(payload.get("reversed_channels"), chans)
+    instant_channels = _channel_subset(payload.get("instant_channels"), chans, "instant channels")
     money = payload.get("money")
     if not isinstance(money, dict) or not _is_int(money.get("version")) or not isinstance(money.get("values"), dict):
         raise InvalidConfig("money settings missing")
@@ -184,16 +187,23 @@ def _parse(payload, account_id, want_kind):
                         ladders=ladders, ladder_version=ladder_version)
     return RemoteConfig(version=version, account_id=account_id, enabled=acc["enabled"], channels=dict(chans),
                         money=dict(values), money_version=money["version"], controls=controls, raw=payload,
-                        tournament=tournament, reversed_channels=reversed_channels, real=real)
+                        tournament=tournament, reversed_channels=reversed_channels, real=real,
+                        instant_channels=instant_channels)
 
 
 def _reversed_channels(rc, chans):
     """The optional `reversed_channels` list (a dashboard without the Reverse switch, or with none on, sends no key).
     Every entry must be one of the account's traded channels, so a typo can never reverse something unexpected."""
+    return _channel_subset(rc, chans, "reversed channels")
+
+
+def _channel_subset(rc, chans, what):
+    """An optional list of bare chat ids that must all be traded channels (`reversed_channels`, `instant_channels`).
+    A dashboard without the switch, or with none on, sends no key: an empty set."""
     if rc is None:
         return frozenset()
     if not isinstance(rc, list) or not all(isinstance(c, str) and c in chans for c in rc):
-        raise InvalidConfig("reversed channels malformed")
+        raise InvalidConfig(f"{what} malformed")
     return frozenset(rc)
 
 
@@ -499,9 +509,9 @@ class Sync:
                 save_cache(self.cache_path, payload)
             except OSError as e:
                 log.warning("could not write the dashboard cache: %s", type(e).__name__)
-            log.info("dashboard config %s taken: money v%s, controls v%s, %d channels (%d reversed)%s", rc.version,
-                     rc.money_version, rc.controls.version, len(rc.channels), len(rc.reversed_channels),
-                     "" if rc.enabled else ", account off")
+            log.info("dashboard config %s taken: money v%s, controls v%s, %d channels (%d reversed, %d instant)%s",
+                     rc.version, rc.money_version, rc.controls.version, len(rc.channels), len(rc.reversed_channels),
+                     len(rc.instant_channels), "" if rc.enabled else ", account off")
         return changed
 
     def _failed(self, why, level=logging.WARNING):
@@ -521,7 +531,7 @@ class Sync:
         daily = ((m.get("daily_loss_stop"), m.get("daily_profit_target")) if self.base.bot_mode == "supervisor"
                  else (None, None))
         return self.base.with_dashboard(self.current.channels, money_rules.to_po_config(m), daily,
-                                        self.current.reversed_channels)
+                                        self.current.reversed_channels, self.current.instant_channels)
 
     def controls(self):
         return self.current.controls if self.current is not None else Controls()

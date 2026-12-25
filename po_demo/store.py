@@ -16,13 +16,15 @@ CREATE TABLE IF NOT EXISTS signals_seen(
   signal_id INTEGER PRIMARY KEY, chat_id TEXT, channel TEXT, asset_raw TEXT, asset TEXT, source TEXT,
   po_asset TEXT, direction TEXT, channel_entry_utc INTEGER, aligned_entry_utc INTEGER, mg_entries TEXT,
   status TEXT, ladder_id INTEGER, seen_utc REAL, note TEXT, account_id INTEGER NOT NULL DEFAULT {aid},
-  traded_direction TEXT, reversed INTEGER NOT NULL DEFAULT 0);
+  traded_direction TEXT, reversed INTEGER NOT NULL DEFAULT 0, instant INTEGER NOT NULL DEFAULT 0);
 CREATE TABLE IF NOT EXISTS ladders(
   id INTEGER PRIMARY KEY AUTOINCREMENT, signal_id INTEGER UNIQUE, chat_id TEXT, channel TEXT,
   asset TEXT, direction TEXT, channel_entry_utc INTEGER, aligned_entry_utc INTEGER, seen_utc REAL,
   status TEXT, final_level INTEGER, pnl REAL DEFAULT 0, payout_pct REAL,
   created_utc REAL, started_utc REAL, ended_utc REAL, note TEXT, account_id INTEGER NOT NULL DEFAULT {aid},
-  expiry_s INTEGER, expiry_source TEXT, signal_direction TEXT, reversed INTEGER NOT NULL DEFAULT 0);
+  expiry_s INTEGER, expiry_source TEXT, signal_direction TEXT, reversed INTEGER NOT NULL DEFAULT 0,
+  instant INTEGER NOT NULL DEFAULT 0, scheduled_entry_utc REAL, placed_utc REAL, seen_to_place_s REAL,
+  schedule_to_place_s REAL);
 CREATE TABLE IF NOT EXISTS orders(
   id INTEGER PRIMARY KEY AUTOINCREMENT, ladder_id INTEGER NOT NULL, level INTEGER NOT NULL,
   attempt INTEGER NOT NULL DEFAULT 0, stake REAL, payout_pct REAL, request_id TEXT UNIQUE, deal_id TEXT,
@@ -47,7 +49,14 @@ ACTIVE_LADDER_STATES = ("scheduled", "running")
 LATE_COLUMNS = (("ladders", "expiry_s", "INTEGER"), ("ladders", "expiry_source", "TEXT"),
                 ("ladders", "signal_direction", "TEXT"), ("ladders", "reversed", "INTEGER NOT NULL DEFAULT 0"),
                 ("signals_seen", "traded_direction", "TEXT"),
-                ("signals_seen", "reversed", "INTEGER NOT NULL DEFAULT 0"))
+                ("signals_seen", "reversed", "INTEGER NOT NULL DEFAULT 0"),
+                # Instant entry: `instant` 1 = the first order went in when the signal was seen, not at its entry time;
+                # `scheduled_entry_utc` is the time the normal rule gave (a late call: its stated time), and the two
+                # delays are measured when the first order is sent. Older rows: instant 0, the rest NULL.
+                ("ladders", "instant", "INTEGER NOT NULL DEFAULT 0"), ("ladders", "scheduled_entry_utc", "REAL"),
+                ("ladders", "placed_utc", "REAL"), ("ladders", "seen_to_place_s", "REAL"),
+                ("ladders", "schedule_to_place_s", "REAL"),
+                ("signals_seen", "instant", "INTEGER NOT NULL DEFAULT 0"))
 
 
 class ForeignDatabase(Exception):
