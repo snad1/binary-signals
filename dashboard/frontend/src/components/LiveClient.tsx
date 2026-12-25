@@ -294,6 +294,14 @@ function StatusCards({ data, account, now }: { data: Live; account: AccountContr
       />
       <StatCard label="Ladders now" value={`${s.running} running`} hint={`${s.scheduled} scheduled`} />
       <StatCard label="Today (UTC)" value={signedMoney(s.today.pnl, account?.unit ?? "$")} tone={tone(s.today.pnl)} hint={`${s.today.ladders} ladders, ${s.today.date}`} />
+      {s.since_epoch ? (
+        <StatCard
+          label="P&L since fresh start"
+          value={signedMoney(s.since_epoch.pnl, account?.unit ?? "$")}
+          tone={tone(s.since_epoch.pnl)}
+          hint={`${s.since_epoch.ladders} ladders since ${dateTime(s.since_epoch.started_at, "UTC")} UTC${s.since_epoch.label ? `, ${s.since_epoch.label}` : ""}`}
+        />
+      ) : null}
     </div>
   );
 }

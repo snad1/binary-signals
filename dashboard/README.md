@@ -403,6 +403,29 @@ sent, for any range, per account, plus more.
 - **Not in scope**: alerts (a full loss, a drop past a limit, a quiet bot) are a later epic; the page only shows
   numbers.
 
+### Fresh stats and archive periods
+
+- **Start fresh stats** (owner only, step-up 2FA, `POST /api/stats/epochs` with `account_id` or null for every
+  account and an optional `label`, audited as `stats_epoch_started`): records a stats epoch (time, label, who) in
+  `stats_epochs` (migration 0016). Nothing in the bots' data changes; no ladder is deleted.
+- From then on the default figures of the account start at its newest epoch (its own or an all-accounts one):
+  Analytics (summary, charts, Reverse and Instant splits), the Traded volume panel and its CSV, the ladders and orders
+  CSV, the Live page's traded today / week / month cards (still calendar periods, but nothing before the epoch),
+  Today on Live and the Overview summary. Live also shows **P&L since fresh start** (sum of ladder P&L from the
+  epoch); the balance stays the real current balance. The all-accounts view cuts each account at its own newest
+  epoch.
+- A ladder belongs to the period of its entry time (aligned entry, else created), so a ladder running at the reset
+  stays in the period it started in.
+- **Periods** (`GET /api/stats/periods?account_id=`): Current (since the newest epoch), one archive period between
+  each two epochs, the period before the first epoch, and All time. Picking an archive period or All time on
+  Analytics sends its `from`/`to` with `epoch=none` to every figures endpoint and to the CSV links, so each period is
+  viewable and exportable. `epoch=none` reads every ladder; `epoch=current` is the default.
+- **Undo** (owner only, step-up 2FA, `DELETE /api/stats/epochs/{id}`, audited as `stats_epoch_undone`): only the
+  newest epoch of its scope (409 `not_latest` otherwise); the row is kept with `removed_at`, and its period merges
+  back into the one before.
+- Cost: the epoch cut is one pass over the cached rows (about 0.2 s on the 50,000-ladder fixture on this busy
+  server) and is part of each cached result; Live adds one SUM over the snapshot's ladders.
+
 ## Bot link (Epic 8 phase A)
 
 The existing po-demo bot can take its channels, money settings and controls from the dashboard. It is opt-in per bot:
@@ -654,8 +677,9 @@ and keeps its cached list). `0011` adds `ladder_controls` (per-ladder Live page 
 account); it changes no existing rows, and its downgrade drops the table with that history. `0013` adds
 `po_account_channels.reverse` (boolean, default false, so every existing switch stays as posted); its downgrade drops
 the column, and with it any Reverse that was on. `0015` adds `po_account_channels.instant` (boolean, default false);
-its downgrade drops the column, and with it any Instant entry that was on. Secret columns (`totp_secret_enc`,
-`session_enc`) hold ciphertext only. The `settings` key/value table from `0001` stays unused.
+its downgrade drops the column, and with it any Instant entry that was on. `0016` adds `stats_epochs`; its
+downgrade drops it (every fresh start is forgotten, figures count from the first ladder again). Secret columns
+(`totp_secret_enc`, `session_enc`) hold ciphertext only. The `settings` key/value table from `0001` stays unused.
 
 ## Deploying with Coolify (binary.snadstudio.com)
 

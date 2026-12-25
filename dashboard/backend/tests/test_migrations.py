@@ -27,8 +27,9 @@ TABLES_0009 = TABLES_0008 | {"recorder_tokens"}
 TABLES_0010 = TABLES_0009 | {"alert_rules", "alert_state", "alerts", "alert_users", "alert_link_codes"}
 TABLES_0011 = TABLES_0010 | {"ladder_controls"}
 TABLES_0013 = TABLES_0011 | {"tournament_settings"}
-TABLES = TABLES_0013 | {"real_trading"}
-HEAD = "0015"
+TABLES_0014 = TABLES_0013 | {"real_trading"}
+TABLES = TABLES_0014 | {"stats_epochs"}
+HEAD = "0016"
 COLS_0002 = {"users": {"totp_confirmed_at", "totp_last_step", "disabled_at"},
              "auth_sessions": {"token_hash", "stage", "last_2fa_at", "ip", "user_agent"},
              "audit_log": {"ip", "user_agent"}}
@@ -518,7 +519,7 @@ def test_0014_real_trading_up_and_down_keeps_accounts_and_is_off_by_default(engi
                          "halted) VALUES (:a, now(), true, false, 'running', 'dashboard', false)"), {"a": acc})
     with engine.begin() as con:
         command.upgrade(_cfg(con), "0014")
-        assert _tables(con) == TABLES
+        assert _tables(con) == TABLES_0014
         assert con.execute(text("SELECT real FROM bot_status")).scalar() is None
         con.execute(text("INSERT INTO real_trading(account_id) VALUES (:a)"), {"a": acc})
         assert con.execute(text("SELECT enabled, opt_in_id FROM real_trading")).one() == (False, 0)
@@ -558,4 +559,29 @@ def test_0015_channel_instant_up_and_down_keeps_the_switches(engine):
             acc, ch, True)
         command.upgrade(_cfg(con), "head")
         assert con.execute(text("SELECT instant FROM po_account_channels")).scalar() is False
+        assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD
+
+
+def test_0016_stats_epochs_up_and_down_keeps_accounts(engine):
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0015")
+        uid = con.execute(text("INSERT INTO users(email, password_hash) VALUES ('a@b.c', 'h') RETURNING id")).scalar()
+        acc = con.execute(text("INSERT INTO po_accounts(user_id, label) VALUES (:u, 'd') RETURNING id"),
+                          {"u": uid}).scalar()
+        assert _tables(con) == TABLES_0014
+    with engine.begin() as con:
+        command.upgrade(_cfg(con), "0016")
+        assert _tables(con) == TABLES
+        con.execute(text("INSERT INTO stats_epochs(account_id, started_at, label, created_by) "
+                         "VALUES (:a, now(), 'x', :u), (NULL, now(), NULL, :u)"), {"a": acc, "u": uid})
+        con.execute(text("DELETE FROM users"))   # who started it is forgotten, the epochs stay
+        assert con.execute(text("SELECT account_id, created_by FROM stats_epochs ORDER BY id")).all() == [
+            (acc, None), (None, None)]
+    with pytest.raises(IntegrityError), engine.begin() as con:
+        con.execute(text("INSERT INTO stats_epochs(account_id) VALUES (1)"))
+    with engine.begin() as con:
+        command.downgrade(_cfg(con), "0015")
+        assert _tables(con) == TABLES_0014
+        command.upgrade(_cfg(con), "head")
+        assert con.execute(text("SELECT count(*) FROM stats_epochs")).scalar() == 0
         assert con.execute(text("SELECT version_num FROM alembic_version")).scalar() == HEAD

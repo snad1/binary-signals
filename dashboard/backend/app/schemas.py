@@ -1,6 +1,8 @@
 """Response models (B-FA-07: every route declares one)."""
 from pydantic import BaseModel
 
+from .stats.schemas import EpochOut
+
 
 class Liveness(BaseModel):
     status: str
@@ -124,3 +126,5 @@ class Summary(BaseModel):
     channels: list[ChannelRow]
     # Epic 8 phase B: which PO account these figures are for (None never comes back from the API)
     account_id: int | None = None
+    # the fresh start (app.stats) the figures begin at; None = every ladder (no fresh start, or epoch=none)
+    epoch: EpochOut | None = None

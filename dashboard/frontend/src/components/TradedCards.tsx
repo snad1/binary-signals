@@ -4,7 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import Link from "next/link";
 
 import { getJson, type VolumeCurrent, type VolumePeriod, type VolumeSoFar } from "@/lib/api";
-import { money, signedMoney } from "@/lib/format";
+import { dateTime, money, signedMoney } from "@/lib/format";
 import { volumeLink } from "@/lib/volumeLink";
 
 /** The backend keeps this figure 60 s, so asking more often only returns the same numbers. */
@@ -74,7 +74,7 @@ export function TradedCards({ accountId, label, enabled }: { accountId: number |
       <p className="text-p2 text-subtle">
         {q.isError && !d
           ? "Could not load the amounts traded. See Health."
-          : `${label ? `${label}: amount` : "Amount"} staked, every first entry plus every Martingale level, won or lost (UTC days, weeks from Monday). Updates every minute.`}
+          : `${label ? `${label}: amount` : "Amount"} staked, every first entry plus every Martingale level, won or lost (UTC days, weeks from Monday). Updates every minute.${d?.epoch ? ` Nothing before the fresh start of ${dateTime(d.epoch.started_at, "UTC")} UTC counts.` : ""}`}
       </p>
     </section>
   );

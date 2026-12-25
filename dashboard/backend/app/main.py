@@ -32,6 +32,8 @@ from .money import routes as money
 from .schemas import Health, Liveness, Summary
 from .settings import MIN_SECRET_KEY_LEN, Settings, get_settings
 from .snapshot import Snapshot, SourceUnavailable
+from .stats import epochs as stats_epochs
+from .stats import routes as stats
 from .summary import summarize
 from .timeparse import BadInstant, parse_instant
 
@@ -86,6 +88,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(money.router)
     app.include_router(live.router)
     app.include_router(analytics.router)
+    app.include_router(stats.router)
     alerts.install(app)
 
     def halted() -> bool:
@@ -112,10 +115,13 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     def summary(request: Request, auth: UserAuth,
                 from_: str | None = Query(None, alias="from", description="UTC epoch seconds/ms or ISO 8601"),
                 to: str | None = Query(None, description="exclusive end; UTC epoch seconds/ms or ISO 8601"),
-                account_id: int | None = Query(None, description="PO account; the owner sees all, a user their own")
+                account_id: int | None = Query(None, description="PO account; the owner sees all, a user their own"),
+                epoch: str = Query("current", description="current: from the account's newest fresh start; none: "
+                                                          "every ladder (archive periods, all time)")
                 ) -> Summary:
         """Figures of one PO account's bot (Epic 8 phase B): the owner any account (no id: the legacy database), a
-        user only their own accounts (no id: their first)."""
+        user only their own accounts (no id: their first). By default nothing before the account's newest fresh
+        start (app.stats) counts; `epoch=none` reads every ladder."""
         try:
             start, end = parse_instant(from_), parse_instant(to)
         except BadInstant:
@@ -123,19 +129,26 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         if start is not None and end is not None and start >= end:
             raise HTTPException(422, "from must be before to")
         target = resolve(request, auth, account_id)
+        e = stats_epochs.starts(request.app, [target.account_id]).get(target.account_id) \
+            if analytics.epoch_mode(epoch) else None
+        since = stats_epochs.as_dict(e)
+        if since is not None:
+            start = since["started_at"] if start is None else max(start, since["started_at"])
+            if end is not None and start >= end:
+                end = start
         now = time.time()
         if target.path is None:
-            return Summary(**summarize([], [], [], start, end, now=now), account_id=target.account_id)
+            return Summary(**summarize([], [], [], start, end, now=now), account_id=target.account_id, epoch=since)
         snap: Snapshot = request.app.state.po_accounts.for_path(target.account_id, target.path)
         try:
             path = snap.get()
         except SourceUnavailable:
             raise HTTPException(503, "The bot data is not readable right now; see /api/health") from None
         if not belongs_to(path, target.account_id, settings):
-            return Summary(**summarize([], [], [], start, end, now=now), account_id=target.account_id)
+            return Summary(**summarize([], [], [], start, end, now=now), account_id=target.account_id, epoch=since)
         ladders, orders, signals = report.load(path)
         return Summary(**summarize(ladders, orders, signals, start, end, now=now,
                                    halted=halt_file_exists(target.path), data_as_of=snap.status().snapshot_at),
-                       account_id=target.account_id)
+                       account_id=target.account_id, epoch=since)
 
     return app

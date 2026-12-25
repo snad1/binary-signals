@@ -226,6 +226,20 @@ describe("countdown", () => {
 });
 
 describe("LiveClient", () => {
+  it("shows P&L since the fresh start next to the real balance, only when there is one", async () => {
+    setup({ status: { since_epoch: { started_at: 1_797_984_000, label: "after reverse test", ladders: 3, pnl: -1.25 } } });
+    const card = (await screen.findByText("P&L since fresh start", undefined, { timeout: 4000 })).parentElement as HTMLElement;
+    expect(card.textContent).toContain("-$1.25");
+    expect(card.textContent).toContain("3 ladders since");
+    expect(card.textContent).toContain("after reverse test");
+    expect(screen.getByText("Balance")).toBeTruthy();
+    cleanup();
+    vi.unstubAllGlobals();
+    setup();
+    await screen.findByText("Balance", undefined, { timeout: 4000 });
+    expect(screen.queryByText("P&L since fresh start")).toBeNull();
+  });
+
   it("shows status, ladders with countdown, next level cost, recent ladders and the data time", async () => {
     setup();
     // the ladders load after the account list (two round trips), so allow for a busy machine

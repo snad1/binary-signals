@@ -99,6 +99,14 @@ class Today(BaseModel):
     pnl: float
 
 
+class SinceEpoch(BaseModel):
+    """Ladders and P&L from the account's newest fresh start on (app.stats), next to the real balance."""
+    started_at: float
+    label: str | None = None
+    ladders: int
+    pnl: float
+
+
 class BotStatus(BaseModel):
     last_activity_utc: float | None
     last_activity: str | None
@@ -112,6 +120,7 @@ class BotStatus(BaseModel):
     signals_readable: bool
     stale: bool
     stale_after_min: float
+    since_epoch: SinceEpoch | None = None
 
 
 class LiveOut(BaseModel):

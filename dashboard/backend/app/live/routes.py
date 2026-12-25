@@ -22,6 +22,7 @@ from ..botapi.payload import build_config
 from ..models import BotControl, BotStatus, LadderControl, PoAccount, TournamentSettings, User
 from ..money import store as money_store
 from ..snapshot import Snapshot, SourceUnavailable
+from ..stats import epochs as stats_epochs
 from . import controls, ladders
 from . import status as st
 from .data import account_db_path, belongs_to, copied_chats, resolve
@@ -93,8 +94,10 @@ def live(request: Request, auth: UserAuth,
             acc = db.get(PoAccount, target.account_id)
             depth = (money_store.current_values(money_store.latest(db, acc.id))["max_level"]
                      if acc is not None and acc.kind in ("tournament", real.KIND) else st.BOT_MAX_LEVEL)
+            fresh = stats_epochs.latest(db, [target.account_id]).get(target.account_id)
             body = st.build(po_path, sig_path, st.halted(target.path), stale_s, now=now,
-                            copied=copied_chats(db, target.account_id), max_level=depth)
+                            copied=copied_chats(db, target.account_id), max_level=depth,
+                            epoch=stats_epochs.as_dict(fresh))
             body = _with_controls(db, target.account_id, body)
     return LiveOut(**body, account_id=target.account_id, has_data=True, data_as_of=po.status().snapshot_at,
                    signals_as_of=sig.status().snapshot_at if sig_path else None, max_age_s=po.max_age_s)

@@ -3,7 +3,7 @@
 import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
 
-import type { Analytics, AnalyticsInstant, AnalyticsReverse, AssetRow, Claims, ClaimsChannel, FeatureTable, PoAccount, RateRow } from "@/lib/api";
+import type { Analytics, AnalyticsInstant, AnalyticsReverse, AssetRow, Claims, ClaimsChannel, FeatureTable, PoAccount, RateRow, StatsPeriod } from "@/lib/api";
 import { ApiError, getJson } from "@/lib/api";
 import { dateTime, level, money as fmtMoney, pct, signedMoney as fmtSigned } from "@/lib/format";
 import { browserTimeZone, offsetLabel, presetRange, rangeQuery, type UtcRange } from "@/lib/range";
@@ -11,6 +11,7 @@ import { parseVolumeLink } from "@/lib/volumeLink";
 
 import { useMe } from "./AuthGate";
 import { BalanceChart, Bars, HBars, RateBars } from "./charts";
+import { FreshStats, periodRange } from "./FreshStats";
 import { RangePicker, type RangeState, useMinuteClock } from "./RangePicker";
 import { SummaryView } from "./SummaryView";
 import { Panel, Tag } from "./ui";
@@ -27,12 +28,18 @@ const num = `${td} text-right tabular-nums`;
 const pnlCls = (x: number) => (x < 0 ? "text-danger" : x > 0 ? "text-success" : "");
 
 /** API URL with the range, the account (a number or "all") and, when not UTC, the time zone. */
-export function analyticsUrl(path: string, r: UtcRange, account: AccountChoice, tz?: string): string {
+export function analyticsUrl(path: string, r: UtcRange, account: AccountChoice, tz?: string, epoch: "current" | "none" = "current"): string {
   const q = new URLSearchParams(rangeQuery(r).replace(/^\?/, ""));
   if (account !== null) q.set("account_id", String(account));
   if (tz && tz !== "UTC") q.set("tz", tz);
+  if (epoch === "none") q.set("epoch", "none");
   const s = q.toString();
   return s ? `${path}?${s}` : path;
+}
+
+/** The UTC range a request reads right now: the page range, or the picked stats period's bounds. */
+function rangeNow(range: RangePick, tz: string, period: StatsPeriod | null, at: number = Date.now()): UtcRange {
+  return periodRange(period, presetRange(range.preset, at, tz, { from: range.customFrom, to: range.customTo })).range;
 }
 
 function errorText(err: unknown): string {
@@ -71,18 +78,24 @@ export function AnalyticsClient() {
   const chosen: AccountChoice =
     account === "all" && canTotal ? "all" : (list.find((a) => a.id === account)?.id ?? list[0]?.id ?? null);
   const nowMs = useMinuteClock();
-  const utc = (at: number) => presetRange(range.preset, at, tz, { from: range.customFrom, to: range.customTo });
+  // the stats period: Current (default) cuts the range at the newest fresh start; an archive period or All time
+  // replaces the range with its own bounds and reads every ladder
+  const [periodPick, setPeriod] = useState<{ account: AccountChoice; p: StatsPeriod } | null>(null);
+  const period = periodPick && periodPick.account === chosen ? periodPick.p : null;
+  const periodKey = period?.key ?? "current";
+  const utc = (at?: number) => rangeNow(range, tz, period, at);
+  const epoch = periodRange(period, {}).epoch;
 
   const data = useQuery({
-    queryKey: ["analytics", chosen, range.preset, tz, range.customFrom, range.customTo],
-    queryFn: ({ signal }) => getJson<Analytics>(analyticsUrl("/api/analytics", utc(Date.now()), chosen, tz), signal),
+    queryKey: ["analytics", chosen, range.preset, tz, range.customFrom, range.customTo, periodKey],
+    queryFn: ({ signal }) => getJson<Analytics>(analyticsUrl("/api/analytics", utc(), chosen, tz, epoch), signal),
     refetchInterval: 60_000,
     placeholderData: keepPreviousData,
     enabled: accounts.isSuccess && (chosen !== null || isOwner),
   });
   const claims = useQuery({
-    queryKey: ["analytics-claims", range.preset, tz, range.customFrom, range.customTo],
-    queryFn: ({ signal }) => getJson<Claims>(analyticsUrl("/api/analytics/claims", utc(Date.now()), null), signal),
+    queryKey: ["analytics-claims", range.preset, tz, range.customFrom, range.customTo, periodKey],
+    queryFn: ({ signal }) => getJson<Claims>(analyticsUrl("/api/analytics/claims", utc(), null), signal),
     refetchInterval: 60_000,
     placeholderData: keepPreviousData,
     enabled: Boolean(me.data),
@@ -96,7 +109,7 @@ export function AnalyticsClient() {
     );
 
   const exportHref = (kind: "ladders" | "orders") =>
-    analyticsUrl(`/api/analytics/export/${kind}.csv`, utc(nowMs), chosen);
+    analyticsUrl(`/api/analytics/export/${kind}.csv`, utc(nowMs), chosen, undefined, epoch);
 
   return (
     <div className="flex flex-col gap-5">
@@ -130,7 +143,14 @@ export function AnalyticsClient() {
           </a>
         </div>
       </div>
-      <RangePicker value={{ ...range, tz }} localTz={localTz} onChange={(next) => setRange(next)} />
+      {accounts.isSuccess && (chosen !== null || isOwner) ? (
+        <FreshStats account={chosen} isOwner={isOwner} value={periodKey} onChange={(p) => setPeriod(p && p.kind !== "current" ? { account: chosen, p } : null)} />
+      ) : null}
+      {period ? (
+        <p className="text-p2 text-muted" data-testid="period-note">{`Showing ${period.label}. Pick Current to use the date range again.`}</p>
+      ) : (
+        <RangePicker value={{ ...range, tz }} localTz={localTz} onChange={(next) => setRange(next)} />
+      )}
       <p className="text-p2 text-muted">
         Times and days in {tz === "UTC" ? "UTC" : `${tz} (${offsetLabel(tz, nowMs)})`}. The 07:00 report used UTC.
       </p>
@@ -148,9 +168,9 @@ export function AnalyticsClient() {
       ) : null}
       {accounts.isSuccess && (chosen !== null || isOwner) ? (
         <VolumePanel
-          apiBase={() => analyticsUrl("/api/analytics/volume", utc(Date.now()), chosen, tz)}
-          csvBase={analyticsUrl("/api/analytics/export/volume.csv", utc(nowMs), chosen, tz)}
-          rangeKey={JSON.stringify([chosen, range.preset, tz, range.customFrom, range.customTo])}
+          apiBase={() => analyticsUrl("/api/analytics/volume", utc(), chosen, tz, epoch)}
+          csvBase={analyticsUrl("/api/analytics/export/volume.csv", utc(nowMs), chosen, tz, epoch)}
+          rangeKey={JSON.stringify([chosen, range.preset, tz, range.customFrom, range.customTo, periodKey])}
           allAccounts={chosen === "all"}
           tz={tz}
           initialPeriod={link?.period}

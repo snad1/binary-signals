@@ -2,6 +2,7 @@
 from pydantic import BaseModel
 
 from ..schemas import Balance, FirstEntry, Range, Summary
+from ..stats.schemas import EpochOut
 
 
 class CurvePoint(BaseModel):
@@ -144,6 +145,8 @@ class Analytics(BaseModel):
     # the single account's kind, and its money unit: "T" (tournament units) or "$"
     kind: str | None = None
     unit: str = "$"
+    # the newest fresh start the figures begin at (app.stats; all accounts: each account at its own); None = all
+    epoch: EpochOut | None = None
 
 
 class LevelCount(BaseModel):
@@ -242,6 +245,7 @@ class Volume(BaseModel):
     offset: int
     data_as_of: float | None = None
     unit: str = "$"
+    epoch: EpochOut | None = None
 
 
 class VolumeSoFar(BaseModel):
@@ -267,3 +271,5 @@ class VolumeCurrent(BaseModel):
     day: VolumeSoFar
     week: VolumeSoFar
     month: VolumeSoFar
+    # the cards never count before this fresh start (calendar periods otherwise)
+    epoch: EpochOut | None = None
