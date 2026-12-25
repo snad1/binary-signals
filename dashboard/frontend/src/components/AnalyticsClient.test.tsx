@@ -114,6 +114,19 @@ function volumePage(q: URLSearchParams) {
   return { scope: "account", account_id: 7, unavailable: [], tz: "UTC", period: q.get("period"), group: q.get("group"), totals: { ...row(0), period: "all", label: "Total", volume: 1180, pnl: 68 }, periods: 40, rows, total_rows: 40, limit: Number(q.get("limit")), offset, data_as_of: null, unit: "$" };
 }
 
+const STATS_PERIODS = {
+  scope: "account",
+  account_id: 7,
+  epochs: [{ id: 4, account_id: 7, started_at: 1_797_984_000, label: "fresh", created_by: "owner@x.io" }],
+  current: { id: 4, account_id: 7, started_at: 1_797_984_000, label: "fresh", created_by: "owner@x.io" },
+  undo: null,
+  periods: [
+    { key: "current", kind: "current", label: "Current (since 24 Dec 2026) fresh", start: 1_797_984_000, end: null, epoch_id: 4, epoch_label: "fresh" },
+    { key: "before", kind: "archive", label: "Archive: until 24 Dec 2026", start: null, end: 1_797_984_000, epoch_id: null, epoch_label: null },
+    { key: "all", kind: "all", label: "All time", start: null, end: null, epoch_id: null, epoch_label: null },
+  ],
+};
+
 function setup(role: "owner" | "user", accounts: PoAccount[]) {
   const urls: string[] = [];
   const me: Me = { id: 2, email: "alice@x.io", role, stage: "full", last_2fa_at: null, recovery_codes_left: 10 };
@@ -123,6 +136,7 @@ function setup(role: "owner" | "user", accounts: PoAccount[]) {
       urls.push(url);
       if (url === "/api/auth/me") return json(200, me);
       if (url === "/api/po-accounts") return json(200, accounts);
+      if (url.startsWith("/api/stats/periods")) return json(200, STATS_PERIODS);
       if (url.startsWith("/api/analytics/claims")) return json(200, claims);
       if (url.startsWith("/api/analytics/volume")) return json(200, volumePage(new URL(url, "http://x").searchParams));
       if (url.startsWith("/api/analytics")) {
@@ -152,10 +166,25 @@ describe("analyticsUrl", () => {
     expect(analyticsUrl("/api/analytics", { from: 10 }, "all", "Africa/Accra")).toBe(
       "/api/analytics?from=10&account_id=all&tz=Africa%2FAccra",
     );
+    expect(analyticsUrl("/api/analytics", { to: 20 }, 7, undefined, "none")).toBe("/api/analytics?to=20&account_id=7&epoch=none");
   });
 });
 
 describe("AnalyticsClient", () => {
+  it("an archive period reads its own bounds with epoch=none for the page, volume and CSV", async () => {
+    const urls = setup("user", [account(7, "Alice one")]);
+    const picker = (await screen.findByLabelText("Stats period", {}, WAIT)) as HTMLSelectElement;
+    await waitFor(() => expect(picker.options.length).toBe(3), WAIT);
+    expect(screen.getByLabelText("Stats period")).toBeTruthy();
+    fireEvent.change(picker, { target: { value: "before" } });
+    await waitFor(() => expect(urls.some((u) => u === "/api/analytics?to=1797984000&account_id=7&epoch=none")).toBe(true), WAIT);
+    await waitFor(() => expect(urls.some((u) => u.startsWith("/api/analytics/volume?to=1797984000&account_id=7&epoch=none"))).toBe(true), WAIT);
+    expect((screen.getByText("Export ladders (CSV)") as HTMLAnchorElement).getAttribute("href")).toBe(
+      "/api/analytics/export/ladders.csv?to=1797984000&account_id=7&epoch=none",
+    );
+    expect(screen.getByTestId("period-note").textContent).toContain("Archive: until 24 Dec 2026");
+  });
+
   it("shows the report numbers, charts, export links and claims for the user's account", async () => {
     const urls = setup("user", [account(7, "Alice one"), account(8, "Alice two")]);
     expect(await screen.findByText("Balance and drawdown", {}, WAIT)).toBeTruthy();

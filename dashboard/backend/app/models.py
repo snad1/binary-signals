@@ -428,6 +428,23 @@ class RecorderToken(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
 
+class StatsEpoch(Base):
+    """A "Start fresh stats" (migration 0016): from `started_at` on, the dashboard's default figures for the account
+    (`account_id` NULL: every account) start here; earlier ladders stay in the archive periods. Trade data is never
+    changed. Owner only, step-up 2FA, audited; undo sets `removed_at` on the newest one of its scope, which merges its
+    period back into the one before."""
+
+    __tablename__ = "stats_epochs"
+
+    id: Mapped[int] = mapped_column(BigInteger, primary_key=True)
+    account_id: Mapped[int | None] = mapped_column(BigInteger, index=True)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    label: Mapped[str | None] = mapped_column(String(80))
+    created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+    removed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    removed_by: Mapped[int | None] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"))
+
+
 class AuditLog(Base):
     __tablename__ = "audit_log"
     __table_args__ = (Index("ix_audit_log_at", "at"),)

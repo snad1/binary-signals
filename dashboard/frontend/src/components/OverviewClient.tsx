@@ -4,6 +4,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { useState, useSyncExternalStore } from "react";
 
 import { ApiError, getJson, type PoAccount, type Summary } from "@/lib/api";
+import { dateTime } from "@/lib/format";
 import { browserTimeZone, presetRange, rangeQuery } from "@/lib/range";
 
 import { useMe } from "./AuthGate";
@@ -98,6 +99,11 @@ export function OverviewClient() {
       ) : null}
       {query.data ? (
         <div className={query.isFetching ? "opacity-80 transition-opacity" : undefined}>
+          {query.data.epoch ? (
+            <p className="mb-3 text-p2 text-muted" data-testid="overview-fresh">
+              {`Since the fresh start of ${dateTime(query.data.epoch.started_at, "UTC")} UTC${query.data.epoch.label ? ` (${query.data.epoch.label})` : ""}. Older ladders are on Analytics under an archive period.`}
+            </p>
+          ) : null}
           <SummaryView data={query.data} tz={tz} />
         </div>
       ) : query.isPending && query.fetchStatus !== "idle" ? (

@@ -74,6 +74,8 @@ export interface Summary {
   channels: ChannelRow[];
   /** The PO account these figures are for (Epic 8 phase B). */
   account_id?: number | null;
+  /** The "Start fresh stats" these figures begin at; none = every ladder. */
+  epoch?: StatsEpoch | null;
 }
 
 /**
@@ -552,6 +554,8 @@ export interface Live {
     running: number;
     scheduled: number;
     today: { date: string; ladders: number; pnl: number };
+    /** Ladders and P&L from the account's newest "Start fresh stats" on (none without one). */
+    since_epoch?: { started_at: number; label: string | null; ladders: number; pnl: number } | null;
     newest_signal_utc: number | null;
     signals_readable: boolean;
     stale: boolean;
@@ -872,6 +876,8 @@ export interface VolumeCurrent {
   day: VolumeSoFar;
   week: VolumeSoFar;
   month: VolumeSoFar;
+  /** The cards never count before this fresh start. */
+  epoch?: StatsEpoch | null;
 }
 
 /** /api/analytics/claims: the channels' own claimed results (paper, unverified). */
@@ -881,4 +887,34 @@ export interface Claims {
   data_as_of: number | null;
   payout: number;
   channels: ClaimsChannel[];
+}
+
+/** One "Start fresh stats" (`account_id` null = every account). */
+export interface StatsEpoch {
+  id: number;
+  account_id: number | null;
+  started_at: number;
+  label: string | null;
+  created_by: string | null;
+}
+
+/** One choice of the stats period picker; start/end are UTC epoch seconds, end exclusive, null = open. */
+export interface StatsPeriod {
+  key: string;
+  kind: "current" | "archive" | "all";
+  label: string;
+  start: number | null;
+  end: number | null;
+  epoch_id: number | null;
+  epoch_label: string | null;
+}
+
+/** /api/stats/periods */
+export interface StatsPeriods {
+  scope: "account" | "all";
+  account_id: number | null;
+  epochs: StatsEpoch[];
+  current: StatsEpoch | null;
+  periods: StatsPeriod[];
+  undo: StatsEpoch | null;
 }

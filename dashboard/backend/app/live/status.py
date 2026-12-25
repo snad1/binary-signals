@@ -155,6 +155,8 @@ class BotData:
     balance: dict | None
     today: dict
     chat_ids: list[str]
+    # ladders and P&L from the account's newest fresh start on (None without one)
+    since_epoch: dict | None = None
 
 
 def _activity(con: sqlite3.Connection) -> tuple[list[tuple[float, str]], float | None]:
@@ -179,8 +181,11 @@ def day_start(now: float) -> float:
     return math.floor(now / 86_400) * 86_400
 
 
-def read_bot(path: str, now: float, max_level: int = BOT_MAX_LEVEL, recent_limit: int = RECENT_LIMIT) -> BotData:
-    """Everything the Live page shows from a po_demo.db snapshot. Raises sqlite3.Error on an unreadable copy."""
+def read_bot(path: str, now: float, max_level: int = BOT_MAX_LEVEL, recent_limit: int = RECENT_LIMIT,
+             since: float | None = None) -> BotData:
+    """Everything the Live page shows from a po_demo.db snapshot. Raises sqlite3.Error on an unreadable copy.
+    `since` (the account's newest fresh start): Today never counts a ladder that entered before it, and
+    `since_epoch` sums the ladders from it on."""
     con = _connect(path)
     try:
         active = _rows(con, f"SELECT * FROM ladders WHERE status IN ({_in(ACTIVE)}) "
@@ -218,9 +223,13 @@ def read_bot(path: str, now: float, max_level: int = BOT_MAX_LEVEL, recent_limit
         start = day_start(now)
         # same rule as the summary's per-day P&L: a ladder counts on the UTC day of its aligned entry once it has
         # finished or has a P&L
-        tl = con.execute("SELECT COUNT(*), COALESCE(SUM(pnl), 0) FROM ladders WHERE aligned_entry_utc >= ? AND "
-                         f"aligned_entry_utc < ? AND (status IN ({_in(report.FINISHED)}) OR COALESCE(pnl, 0) != 0)",
-                         (start, start + 86_400, *report.FINISHED)).fetchone()
+        done = f"(status IN ({_in(report.FINISHED)}) OR COALESCE(pnl, 0) != 0)"
+        tl = con.execute(f"SELECT COUNT(*), COALESCE(SUM(pnl), 0) FROM ladders WHERE aligned_entry_utc >= ? AND "
+                         f"aligned_entry_utc < ? AND {done}",
+                         (max(start, since or start), start + 86_400, *report.FINISHED)).fetchone()
+        fresh = None if since is None else con.execute(
+            f"SELECT COUNT(*), COALESCE(SUM(pnl), 0) FROM ladders WHERE aligned_entry_utc >= ? AND {done}",
+            (since, *report.FINISHED)).fetchone()
         chat_ids = [r[0] for r in con.execute("SELECT DISTINCT chat_id FROM signals_seen WHERE chat_id IS NOT NULL")]
     finally:
         con.close()
@@ -230,7 +239,8 @@ def read_bot(path: str, now: float, max_level: int = BOT_MAX_LEVEL, recent_limit
         balance=None if b is None else {"value": b[0], "at": b[1]},
         today={"date": datetime.fromtimestamp(start, UTC).strftime("%Y-%m-%d"), "ladders": tl[0],
                "pnl": round(tl[1], 2)},
-        chat_ids=chat_ids)
+        chat_ids=chat_ids,
+        since_epoch=None if fresh is None else {"started_at": since, "ladders": fresh[0], "pnl": round(fresh[1], 2)})
 
 
 def newest_signal(path: str, chat_ids: list[str], scoped: bool = False) -> float | None:
@@ -280,11 +290,14 @@ def empty(stale_after_s: float, now: float | None = None) -> dict:
 
 
 def build(po_path: str, signals_path: str | None, halt: bool, stale_after_s: float, now: float | None = None,
-          max_level: int = BOT_MAX_LEVEL, copied: list[str] | None = None) -> dict:
+          max_level: int = BOT_MAX_LEVEL, copied: list[str] | None = None, epoch: dict | None = None) -> dict:
     """The /api/live body minus the snapshot times. signals_path None (or unreadable) leaves the stale check off.
-    `copied`: the account's enabled channels in dashboard mode (see data.copied_chats); None = file mode."""
+    `copied`: the account's enabled channels in dashboard mode (see data.copied_chats); None = file mode.
+    `epoch`: the account's newest fresh start (app.stats.epochs.as_dict) or None."""
     now = time.time() if now is None else now
-    bot = read_bot(po_path, now, max_level)
+    bot = read_bot(po_path, now, max_level, since=epoch["started_at"] if epoch else None)
+    if bot.since_epoch is not None:
+        bot.since_epoch["label"] = epoch.get("label")
     sig, sig_ok = None, False
     if signals_path is not None:
         try:
@@ -301,6 +314,7 @@ def build(po_path: str, signals_path: str | None, halt: bool, stale_after_s: flo
             "today": bot.today, "newest_signal_utc": sig, "signals_readable": sig_ok,
             "stale": stale_check(now, last_t, sig, stale_after_s) if sig_ok else False,
             "stale_after_min": stale_after_s / 60.0,
+            "since_epoch": bot.since_epoch,
         },
         "running": bot.running,
         "recent": bot.recent,
